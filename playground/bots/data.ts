@@ -89,16 +89,45 @@ export const BOTS: Bot[] = [
 
 export const botOf = (id: string): Bot => BOTS.find((b) => b.id === id) ?? BOTS[0]!;
 
-export type Stage = "fila" | "fazendo" | "vez" | "pronto";
+/* ——— As pessoas: o produto é de equipe ——— */
+
+export interface Person {
+  id: string;
+  /** Como a tela chama a pessoa. Quem está olhando é sempre "Você". */
+  name: string;
+  initials: string;
+  color: string;
+  role: string;
+}
+
+/** Quem está olhando a tela. As falas, as perguntas e a mão são vistas por ela. */
+export const ME = "voce";
+
+export const PEOPLE: Person[] = [
+  { id: ME, name: "Você", initials: "Vc", color: BRAND.sky, role: "Dona da conta" },
+  { id: "caio", name: "Caio", initials: "Ca", color: BRAND.yellow, role: "Mídia paga" },
+  { id: "bia", name: "Bia", initials: "Bi", color: BRAND.coral, role: "Atendimento" },
+];
+
+export const isPerson = (who: string) => PEOPLE.some((p) => p.id === who);
+export const personOf = (who?: string): Person => PEOPLE.find((p) => p.id === who) ?? PEOPLE[0]!;
+
+/**
+ * O estado do card. As quatro casas da mesa e o **cancelado**, que sai dela. O **parado** (bateu
+ * num teto ou falhou) não é uma casa: mora em "vez", porque também espera uma pessoa, e quem o
+ * marca é o `halt` do card.
+ */
+export type Stage = "fila" | "fazendo" | "vez" | "pronto" | "cancelado";
 
 export const STAGES: { id: Stage; label: string; hint: string }[] = [
-  { id: "fila", label: "Na fila", hint: "Espera um bot ou outro card" },
+  { id: "fila", label: "Na fila", hint: "Espera um bot, outro card ou uma hora marcada" },
   { id: "fazendo", label: "Fazendo", hint: "Um bot está trabalhando" },
-  { id: "vez", label: "Sua vez", hint: "Parou para você decidir" },
+  { id: "vez", label: "Sua vez", hint: "Parou para uma pessoa decidir" },
   { id: "pronto", label: "Pronto", hint: "Entregue, com os artefatos" },
 ];
 
-export const stageLabel = (s: Stage) => STAGES.find((x) => x.id === s)!.label;
+export const stageLabel = (s: Stage) =>
+  s === "cancelado" ? "Cancelado" : STAGES.find((x) => x.id === s)!.label;
 
 /** A cara do bot em cada casa da mesa, no vocabulário do DuDoo (`docs/marca.md`). */
 export const STAGE_MOOD: Record<Stage, DuDooMood> = {
@@ -106,16 +135,19 @@ export const STAGE_MOOD: Record<Stage, DuDooMood> = {
   fazendo: "pensando",
   vez: "curioso",
   pronto: "feliz",
+  cancelado: "dormindo",
 };
 
 export interface Deck {
   id: string;
   name: string;
+  /** O deck de rotina: os cards dele voltam sozinhos, na hora marcada de cada um. */
+  repeats?: string;
 }
 
 export const DECKS: Deck[] = [
   { id: "verao", name: "Lançamento Verão" },
-  { id: "rotina", name: "Rotina da semana" },
+  { id: "rotina", name: "Rotina da semana", repeats: "toda semana" },
   { id: "leads", name: "Leads parados" },
 ];
 
@@ -128,12 +160,39 @@ export interface Artifact {
   meta: string;
 }
 
+/**
+ * Uma linha da conversa: do card, da linha direta com um bot ou da sala. Além da fala, o que não é
+ * fala e aparece em linha: a ferramenta, a passagem, a conferência, a hora marcada (`timer`), a
+ * rodada que acordou sem ter o que avisar (`wake`), a decisão de uma pessoa (`decision`), o
+ * desfecho de um card (`outcome`), o card que nasceu de uma mensagem (`born`), a pergunta de um
+ * card (`ask`), a rodada de `@todos` (`round`) e o aviso de que o bot leu o que estava na fila
+ * (`read`).
+ */
 export interface TrailItem {
-  /** Um bot, `voce` ou `gate` (a conferência em código na saída da coluna). */
+  /** Um bot, uma pessoa (`voce`, `caio`, `bia`) ou `gate` (a conferência em código). */
   who: string;
   text: string;
   when: string;
-  kind?: "msg" | "tool" | "gate" | "handoff";
+  kind?:
+    | "msg"
+    | "tool"
+    | "gate"
+    | "handoff"
+    | "timer"
+    | "wake"
+    | "decision"
+    | "outcome"
+    | "born"
+    | "ask"
+    | "round"
+    | "read";
+  /** O card de que a linha fala (o desfecho, o card que nasceu, a pergunta). */
+  card?: string;
+  /** A fala chegou com o bot trabalhando: espera a próxima rodada. */
+  queued?: boolean;
+  /** A rodada de `@todos`: quem respondeu, curto, e quem passou a vez. */
+  replies?: { who: string; text: string }[];
+  passed?: string[];
 }
 
 export interface Ask {
@@ -142,6 +201,27 @@ export interface Ask {
   action: string;
   /** O que muda se você disser sim: o antes e o depois. */
   changes?: { label: string; before?: string; after: string }[];
+  /** A pessoa que precisa responder. Sem isso, é o dono do card. */
+  to?: string;
+}
+
+/** O card parado: bateu num teto (passos, tempo, crédito) ou falhou. Espera uma pessoa. */
+export interface Halt {
+  kind: "teto" | "falha";
+  /** O motivo, numa linha: "Parou no teto de 60 créditos". */
+  reason: string;
+  detail?: { label: string; value: string }[];
+  /** O verbo de continuar: "Continuar", "Tentar de novo". */
+  action: string;
+  to?: string;
+}
+
+/** A hora marcada: o lembrete que o bot (ou uma pessoa) pôs no card para voltar a ele. */
+export interface Wake {
+  id: string;
+  when: string;
+  note: string;
+  by: string;
 }
 
 export interface Card {
@@ -160,6 +240,18 @@ export interface Card {
   cost: string;
   /** O card acabou de entrar (a animação de dar a carta). */
   fresh?: boolean;
+  /** O dono do card: quem pediu. Sem isso, é você. */
+  owner?: string;
+  /** Parado: em "vez", mas sem pergunta; no lugar dela, o motivo e Continuar, Devolver, Cancelar. */
+  halt?: Halt;
+  /** Os lembretes abertos do card. Com um deles, o card na fila dorme até a hora. */
+  wakes?: Wake[];
+  /** A rotina: o card volta sozinho ("toda sexta, 9h"). */
+  repeat?: string;
+  /** Cancelado: quem cancelou e quando. */
+  closed?: { by: string; when: string };
+  /** A parte antiga da conversa, já resumida para o modelo. Na tela continua inteira, recolhida. */
+  fold?: { text: string; items: TrailItem[] };
 }
 
 export const CARDS: Card[] = [
@@ -241,12 +333,26 @@ export const CARDS: Card[] = [
       { kind: "carrossel", name: "Carrossel Verão", meta: "5 telas · Slides" },
       { kind: "doc", name: "legenda.md", meta: "280 caracteres" },
     ],
+    fold: {
+      text: "O pedido do carrossel, o texto das cinco telas e duas voltas de ajuste na tela 3.",
+      items: [
+        {
+          who: "voce",
+          text: "Quero um carrossel do lançamento do Verão para sexta, com a nossa cara.",
+          when: "seg 9h02",
+        },
+        {
+          who: "pena",
+          text: "Cinco telas escritas. A promessa vai na primeira.",
+          when: "seg 9h40",
+        },
+        { who: "voce", text: "A tela 3 está longa. Corta pela metade.", when: "seg 9h44" },
+        { who: "pena", text: "Cortei. Ficou com duas linhas.", when: "seg 9h47" },
+        { who: "bia", text: "Na tela 3, troca “promoção” por “condição”.", when: "seg 9h52" },
+        { who: "pena", text: "Trocado. A cliente não usa “promoção”; anotei.", when: "seg 9h53" },
+      ],
+    },
     trail: [
-      {
-        who: "voce",
-        text: "Quero um carrossel do lançamento do Verão para sexta, com a nossa cara.",
-        when: "seg 9h02",
-      },
       { who: "pena", text: "Passei o texto das 5 telas.", when: "seg 10h02", kind: "handoff" },
       { who: "reel", text: "slides.carrossel.criar", when: "seg 10h03", kind: "tool" },
       {
@@ -269,6 +375,7 @@ export const CARDS: Card[] = [
     title: "Campanha no Meta Ads",
     deck: "verao",
     bot: "lance",
+    owner: "caio",
     stage: "fila",
     summary: "Espera o carrossel aprovado para montar os anúncios.",
     steps: [0, 4],
@@ -354,6 +461,7 @@ export const CARDS: Card[] = [
     title: "Relatório de sexta",
     deck: "rotina",
     bot: "regua",
+    repeat: "toda sexta, 9h",
     stage: "fazendo",
     summary: "Juntando os números da semana: site, anúncios e Instagram.",
     steps: [2, 4],
@@ -367,6 +475,7 @@ export const CARDS: Card[] = [
     title: "Resumo das menções",
     deck: "rotina",
     bot: "lupa",
+    repeat: "toda segunda, 8h30",
     stage: "pronto",
     summary: "17 menções na semana, 2 pedem resposta. Nada negativo.",
     steps: [3, 3],
@@ -386,6 +495,7 @@ export const CARDS: Card[] = [
     title: "Pauta da semana",
     deck: "rotina",
     bot: "dudoo",
+    repeat: "toda segunda, 8h",
     stage: "pronto",
     summary: "Seis cards abertos a partir da pauta, cada um com o seu bot.",
     steps: [2, 2],
@@ -412,6 +522,7 @@ export const CARDS: Card[] = [
     title: "Responder 3 leads parados",
     deck: "leads",
     bot: "alo",
+    owner: "bia",
     stage: "vez",
     summary: "Três pessoas pediram orçamento e ficaram sem resposta há mais de 2 dias.",
     ask: {
@@ -421,6 +532,7 @@ export const CARDS: Card[] = [
         { label: "Para", after: "Marina, João Pedro e Cláudia" },
         { label: "Texto", after: "“Oi, Marina! Vi que você pediu o orçamento…”" },
       ],
+      to: "bia",
     },
     steps: [2, 3],
     artifacts: [{ kind: "doc", name: "mensagens.md", meta: "3 rascunhos" }],
@@ -446,6 +558,7 @@ export const CARDS: Card[] = [
     title: "Qualificar os leads do formulário",
     deck: "leads",
     bot: "alo",
+    owner: "bia",
     stage: "fazendo",
     summary: "11 de 18 lidos. Sete já têm etapa e dono.",
     steps: [1, 2],
@@ -458,6 +571,7 @@ export const CARDS: Card[] = [
     id: "c12",
     title: "Teto diário do remarketing",
     bot: "lance",
+    owner: "caio",
     stage: "vez",
     summary:
       "A campanha bateu o teto às 14h nos últimos 4 dias, com custo por venda abaixo da meta.",
@@ -465,10 +579,12 @@ export const CARDS: Card[] = [
       text: "Subir o teto diário da campanha?",
       action: "Aprovar",
       changes: [{ label: "Teto diário", before: "R$ 80", after: "R$ 120" }],
+      to: "caio",
     },
     steps: [2, 3],
     artifacts: [{ kind: "link", name: "Campanha de remarketing", meta: "Meta Ads" }],
     trail: [
+      { who: "caio", text: "Lance, vê por que o remarketing para cedo.", when: "há 3 h" },
       { who: "lance", text: "ads.insights 4 dias", when: "há 2 h", kind: "tool" },
       {
         who: "lance",
@@ -497,7 +613,207 @@ export const CARDS: Card[] = [
     when: "ontem",
     cost: "0 créditos",
   },
+  {
+    id: "c19",
+    title: "Confirmar a arte com a cliente",
+    deck: "verao",
+    bot: "alo",
+    stage: "fila",
+    summary: "Dorme até quinta, 18h. Aí confere se a cliente respondeu o e-mail da arte.",
+    steps: [1, 3],
+    artifacts: [],
+    wakes: [
+      {
+        id: "w1",
+        when: "qui 18h",
+        note: "Conferir se a cliente respondeu o e-mail da arte",
+        by: "alo",
+      },
+    ],
+    trail: [
+      { who: "alo", text: "Mandei a arte para a cliente aprovar.", when: "ter 16h02" },
+      {
+        who: "alo",
+        text: "Marcou para qua 9h: conferir se a cliente respondeu.",
+        when: "ter 16h02",
+        kind: "timer",
+      },
+      { who: "alo", text: "Conferiu às 9h. Nada novo.", when: "qua 9h", kind: "wake" },
+      {
+        who: "alo",
+        text: "Marcou para qui 18h: conferir de novo.",
+        when: "qua 9h",
+        kind: "timer",
+      },
+    ],
+    when: "qua",
+    cost: "3 créditos",
+  },
+  {
+    id: "c16",
+    title: "Legendas dos 12 vídeos antigos",
+    bot: "reel",
+    stage: "vez",
+    summary: "Oito vídeos legendados. Os quatro que faltam são os mais longos.",
+    halt: {
+      kind: "teto",
+      reason: "Parou no teto de 60 créditos",
+      detail: [
+        { label: "Feito", value: "8 de 12 vídeos" },
+        { label: "Gasto", value: "60 de 60 créditos" },
+        { label: "Falta", value: "cerca de 30 créditos" },
+      ],
+      action: "Continuar",
+    },
+    steps: [2, 3],
+    artifacts: [{ kind: "doc", name: "legendas.zip", meta: "8 arquivos" }],
+    trail: [
+      { who: "voce", text: "Legenda os 12 vídeos antigos do canal.", when: "há 1 h" },
+      {
+        who: "reel",
+        text: "Oito prontos. Os outros quatro passam de 10 minutos.",
+        when: "há 15 min",
+      },
+      {
+        who: "gate",
+        text: "O card bateu no teto de 60 créditos. Parou para uma pessoa.",
+        when: "há 15 min",
+        kind: "gate",
+      },
+    ],
+    when: "há 15 min",
+    cost: "60 créditos",
+  },
+  {
+    id: "c17",
+    title: "Aviso de frete grátis no WhatsApp",
+    deck: "leads",
+    bot: "alo",
+    owner: "bia",
+    stage: "vez",
+    summary: "A mensagem está pronta para os 46 contatos. O envio não saiu.",
+    halt: {
+      kind: "falha",
+      reason: "O envio falhou 3 vezes",
+      detail: [
+        { label: "Motivo", value: "O número do WhatsApp está desconectado" },
+        { label: "Enviadas", value: "0 de 46" },
+      ],
+      action: "Tentar de novo",
+      to: "bia",
+    },
+    steps: [2, 3],
+    artifacts: [{ kind: "doc", name: "aviso-frete.md", meta: "1 mensagem" }],
+    trail: [
+      {
+        who: "bia",
+        text: "Avisa os leads do mês que o frete é grátis até domingo.",
+        when: "há 50 min",
+      },
+      { who: "alo", text: "whatsapp.send (46)", when: "há 44 min", kind: "tool" },
+      {
+        who: "gate",
+        text: "O envio falhou 3 vezes. Parou para uma pessoa.",
+        when: "há 42 min",
+        kind: "gate",
+      },
+    ],
+    when: "há 42 min",
+    cost: "5 créditos",
+  },
+  {
+    id: "c18",
+    title: "Parceria com a influenciadora",
+    deck: "verao",
+    bot: "reel",
+    stage: "cancelado",
+    closed: { by: "voce", when: "seg 14h" },
+    summary: "A cliente desistiu da parceria antes do roteiro.",
+    steps: [1, 4],
+    artifacts: [],
+    trail: [
+      { who: "reel", text: "Listei três nomes com público parecido.", when: "seg 11h30" },
+      { who: "voce", text: "cancelou o card", when: "seg 14h", kind: "decision" },
+    ],
+    when: "seg",
+    cost: "6 créditos",
+  },
 ];
+
+/* ——— De quem é a vez, a cara e a decisão ——— */
+
+/** A pessoa que o card espera: a da pergunta, a do parado ou o dono. Só em "vez". */
+export const turnOf = (c: Card): string | undefined =>
+  c.stage === "vez" ? (c.ask?.to ?? c.halt?.to ?? c.owner ?? ME) : undefined;
+
+/** O card espera você (e não outra pessoa da equipe). */
+export const isMine = (c: Card) => turnOf(c) === ME;
+
+/** O card parou num teto ou numa falha. */
+export const isHalted = (c: Card) => c.stage === "vez" && !!c.halt;
+
+/** A cara do bot pelo card: o parado olha de canto, dentro do vocabulário que já existe. */
+export const cardMood = (c: Card): DuDooMood => (isHalted(c) ? "de-canto" : STAGE_MOOD[c.stage]);
+
+/** O rótulo do estado do card, para a pílula: a casa, "Parado" ou quem ele espera. */
+export function cardLabel(c: Card): string {
+  if (isHalted(c)) return "Parado";
+  if (c.stage === "vez" && !isMine(c)) return `Espera ${personOf(turnOf(c)).name}`;
+  return stageLabel(c.stage);
+}
+
+export type Verdict = "approve" | "return" | "continue" | "cancel" | "reopen";
+
+const PAST: Record<string, string> = {
+  Aprovar: "aprovou",
+  Agendar: "agendou",
+  Enviar: "enviou",
+};
+
+/**
+ * A decisão de uma pessoa sobre o card. Além de mudar a casa, fica registrada na conversa
+ * ("Você agendou", "Caio devolveu"): quem respondeu não se perde.
+ */
+export function decideCard(c: Card, verdict: Verdict, by: string = ME): Card {
+  const line = (text: string): TrailItem => ({ who: by, text, when: "agora", kind: "decision" });
+  const base = { ...c, fresh: false };
+  switch (verdict) {
+    case "approve":
+      return {
+        ...base,
+        stage: "pronto",
+        trail: [...c.trail, line(PAST[c.ask?.action ?? ""] ?? "aprovou")],
+      };
+    case "return":
+      return { ...base, stage: "fazendo", halt: undefined, trail: [...c.trail, line("devolveu")] };
+    case "continue":
+      return {
+        ...base,
+        stage: "fazendo",
+        halt: undefined,
+        trail: [
+          ...c.trail,
+          line(c.halt?.kind === "teto" ? "liberou mais crédito" : "mandou tentar de novo"),
+        ],
+      };
+    case "cancel":
+      return {
+        ...base,
+        stage: "cancelado",
+        halt: undefined,
+        wakes: [],
+        closed: { by, when: "agora" },
+        trail: [...c.trail, line("cancelou o card")],
+      };
+    case "reopen":
+      return {
+        ...base,
+        stage: "fila",
+        closed: undefined,
+        trail: [...c.trail, line("reabriu o card")],
+      };
+  }
+}
 
 /** A cara do bot pelos cards dele: parou para você, está fazendo, tem fila, entregou tudo ou não tem nada. */
 /**
@@ -567,8 +883,9 @@ export const SHELVED: { deck: Deck; closed: string; cards: Card[] }[] = [
 ];
 
 export function moodOf(bot: string, cards: Card[]): DuDooMood {
-  const mine = cards.filter((c) => c.bot === bot);
-  if (mine.some((c) => c.stage === "vez")) return "curioso";
+  const mine = cards.filter((c) => c.bot === bot && c.stage !== "cancelado");
+  if (mine.some((c) => c.stage === "vez" && !c.halt)) return "curioso";
+  if (mine.some(isHalted)) return "de-canto";
   if (mine.some((c) => c.stage === "fazendo")) return "pensando";
   if (mine.some((c) => c.stage === "fila")) return "esperando";
   if (mine.length > 0) return "feliz";
@@ -577,10 +894,13 @@ export function moodOf(bot: string, cards: Card[]): DuDooMood {
 
 /** O que o bot está fazendo agora, numa linha, para a raia e para a faixa "na mesa". */
 export function doingOf(bot: string, cards: Card[]): string {
-  const mine = cards.filter((c) => c.bot === bot);
-  const waiting = mine.filter((c) => c.stage === "vez").length;
+  const mine = cards.filter((c) => c.bot === bot && c.stage !== "cancelado");
+  const waiting = mine.filter((c) => c.stage === "vez");
+  const yours = waiting.filter(isMine).length;
   const doing = mine.find((c) => c.stage === "fazendo");
-  if (waiting > 0) return waiting === 1 ? "1 card espera você" : `${waiting} cards esperam você`;
+  if (yours > 0) return yours === 1 ? "1 card espera você" : `${yours} cards esperam você`;
+  if (waiting.length === 1) return `1 card espera ${personOf(turnOf(waiting[0]!)).name}`;
+  if (waiting.length > 1) return `${waiting.length} cards esperam a equipe`;
   if (doing) return doing.title;
   if (mine.some((c) => c.stage === "fila")) return "Com cards na fila";
   if (mine.length > 0) return "Tudo entregue";
@@ -598,4 +918,434 @@ export function guessBot(text: string): string {
   if (/pesquis|seo|palavra/.test(t)) return "lupa";
   if (/marca|revis/.test(t)) return "selo";
   return "dudoo";
+}
+
+/* ——— A memória em dois níveis e as skills ——— */
+
+/**
+ * A memória tem dois níveis. A **nota** é o que o bot aprendeu (sobre uma cliente, uma lista, uma
+ * pessoa): ele grava sozinho, com autor e histórico, e dá para desfazer. A **regra** passa a
+ * entrar em toda rodada, do bot ou do workspace: só vale depois que uma pessoa guarda.
+ */
+export interface Memo {
+  id: string;
+  kind: "regra" | "nota";
+  /** Da regra: `workspace` ou o bot para quem ela vale. Da nota: o bot que anotou. */
+  scope: string;
+  text: string;
+  /** Do que a nota fala. */
+  about?: string;
+  /** A pessoa que guardou a regra. */
+  by?: string;
+  when: string;
+  /** O card em que a nota nasceu. */
+  card?: string;
+}
+
+export const MEMOS: Memo[] = [
+  {
+    id: "r1",
+    kind: "regra",
+    scope: "workspace",
+    text: "Tom de voz: próximo, direto, sem gírias.",
+    by: "voce",
+    when: "2 nov",
+  },
+  {
+    id: "r2",
+    kind: "regra",
+    scope: "workspace",
+    text: "A cliente não usa a palavra “promoção”.",
+    by: "bia",
+    when: "9 nov",
+  },
+  {
+    id: "r3",
+    kind: "regra",
+    scope: "workspace",
+    text: "Fotos sempre com modelos reais, nunca banco de imagens.",
+    by: "voce",
+    when: "9 nov",
+  },
+  {
+    id: "r4",
+    kind: "regra",
+    scope: "pena",
+    text: "Todo e-mail passa pelo Selo antes de pedir o sim.",
+    by: "voce",
+    when: "18 nov",
+  },
+  {
+    id: "r5",
+    kind: "regra",
+    scope: "lance",
+    text: "Mudança de orçamento acima de R$ 50 pede o Caio.",
+    by: "caio",
+    when: "21 nov",
+  },
+  {
+    id: "r6",
+    kind: "regra",
+    scope: "alo",
+    text: "Nunca prometer prazo de entrega sem consultar o pedido.",
+    by: "bia",
+    when: "25 nov",
+  },
+  {
+    id: "n1",
+    kind: "nota",
+    scope: "regua",
+    about: "Lista de espera",
+    text: "As quintas às 9h abrem mais e-mails nesta lista.",
+    when: "seg 11h07",
+    card: "c06",
+  },
+  {
+    id: "n2",
+    kind: "nota",
+    scope: "pena",
+    about: "Cliente",
+    text: "A Marina prefere aprovar texto pelo WhatsApp, não por e-mail.",
+    when: "seg 11h10",
+    card: "c06",
+  },
+  {
+    id: "n3",
+    kind: "nota",
+    scope: "pena",
+    about: "Blog",
+    text: "Post com menos de 700 palavras não entra na primeira página.",
+    when: "28 nov",
+    card: "c02",
+  },
+  {
+    id: "n4",
+    kind: "nota",
+    scope: "lupa",
+    about: "Busca",
+    text: "“moda praia plus size” é o termo que mais vende.",
+    when: "seg 9h21",
+    card: "c01",
+  },
+  {
+    id: "n5",
+    kind: "nota",
+    scope: "reel",
+    about: "Instagram",
+    text: "Carrossel com foto de cliente real tem o dobro de salvamentos.",
+    when: "seg 10h12",
+    card: "c03",
+  },
+  {
+    id: "n6",
+    kind: "nota",
+    scope: "alo",
+    about: "Lead",
+    text: "O João Pedro só responde depois das 18h.",
+    when: "há 38 min",
+    card: "c10",
+  },
+  {
+    id: "n7",
+    kind: "nota",
+    scope: "lance",
+    about: "Remarketing",
+    text: "A noite converte melhor que a tarde.",
+    when: "há 2 h",
+    card: "c12",
+  },
+  {
+    id: "n8",
+    kind: "nota",
+    scope: "selo",
+    about: "Marca",
+    text: "A cor de apoio da marca é o coral, não o laranja.",
+    when: "seg 10h15",
+    card: "c03",
+  },
+  {
+    id: "n9",
+    kind: "nota",
+    scope: "dudoo",
+    about: "Equipe",
+    text: "O Caio decide o que é orçamento; a Bia, o que é atendimento.",
+    when: "2 dez",
+  },
+  {
+    id: "n10",
+    kind: "nota",
+    scope: "regua",
+    about: "Relatório",
+    text: "A cliente lê o relatório no celular: no máximo três números por tela.",
+    when: "29 nov",
+    card: "c07",
+  },
+];
+
+/** O que o bot quer que vire regra (a pergunta fica só para isto; a nota ele grava sozinho). */
+export const RULE_ASK: Record<string, string> = {
+  dudoo: "Card sem prazo entra depois dos que têm data.",
+  lupa: "Toda pesquisa separa os termos com intenção de compra.",
+  pena: "Antes de agendar um e-mail, conferir o melhor horário da lista.",
+  reel: "Carrossel sempre abre com a promessa, nunca com o produto.",
+  lance: "Campanha que bate o teto antes das 15h pede revisão do teto.",
+  regua: "Relatório para a cliente tem no máximo três números por tela.",
+  selo: "Conferir a cor de apoio em toda arte antes de aprovar.",
+  alo: "Lead sem resposta há 2 dias recebe uma mensagem, não duas.",
+};
+
+export interface Skill {
+  id: string;
+  name: string;
+  text: string;
+  bots: string[];
+  /** Em quantos cards entrou. */
+  uses: number;
+}
+
+export const SKILLS: Skill[] = [
+  {
+    id: "pauta",
+    name: "Pauta da semana",
+    text: "Lê o calendário e abre um card para cada entrega, com o bot certo.",
+    bots: ["dudoo"],
+    uses: 12,
+  },
+  {
+    id: "tom-de-voz",
+    name: "Tom de voz da cliente",
+    text: "Como a marca fala, com exemplos do que usar e do que evitar.",
+    bots: ["pena", "reel", "alo", "selo"],
+    uses: 40,
+  },
+  {
+    id: "post-de-blog",
+    name: "Post de blog",
+    text: "A estrutura, o tamanho e onde entram os termos de busca.",
+    bots: ["pena"],
+    uses: 14,
+  },
+  {
+    id: "carrossel",
+    name: "Carrossel de 5 telas",
+    text: "A promessa na primeira tela, três benefícios e a chamada no fim.",
+    bots: ["reel", "pena"],
+    uses: 9,
+  },
+  {
+    id: "pesquisa-de-termos",
+    name: "Pesquisa de termos",
+    text: "Do Search Console à planilha, com a intenção de compra separada.",
+    bots: ["lupa"],
+    uses: 11,
+  },
+  {
+    id: "campanha-meta",
+    name: "Campanha no Meta Ads",
+    text: "Público, teto e criativos, na ordem em que a conta pede.",
+    bots: ["lance"],
+    uses: 6,
+  },
+  {
+    id: "relatorio-semanal",
+    name: "Relatório da semana",
+    text: "Site, anúncios e Instagram numa página, com o que mudou.",
+    bots: ["regua"],
+    uses: 21,
+  },
+  {
+    id: "revisao-de-marca",
+    name: "Revisão de marca",
+    text: "Cores, fonte, fotos e as palavras que a cliente não usa.",
+    bots: ["selo"],
+    uses: 18,
+  },
+  {
+    id: "resposta-de-lead",
+    name: "Resposta a lead parado",
+    text: "Uma mensagem curta, com o nome e o que a pessoa pediu.",
+    bots: ["alo"],
+    uses: 32,
+  },
+];
+
+/* ——— A linha direta e o diário de um bot ——— */
+
+/** O nome da pessoa no meio de uma frase ("avisou você", "perguntou a Caio"). */
+export const nameIn = (who?: string) => (who === ME || !who ? "você" : personOf(who).name);
+
+function statusLine(bot: string, cards: Card[]): string {
+  const mine = cards.filter((c) => c.bot === bot && c.stage !== "cancelado");
+  const n = (s: Stage) => mine.filter((c) => c.stage === s).length;
+  const parts = [
+    n("fazendo") > 0 && `${n("fazendo")} em andamento`,
+    n("vez") > 0 && `${n("vez")} esperando uma pessoa`,
+    n("fila") > 0 && `${n("fila")} na fila`,
+    n("pronto") > 0 && `${n("pronto")} entregue${n("pronto") > 1 ? "s" : ""}`,
+  ].filter(Boolean);
+  return parts.length > 0 ? `Agora: ${parts.join(", ")}.` : "Sem cards agora. É só pedir.";
+}
+
+/**
+ * A linha direta: a conversa contínua de uma pessoa com um bot, sempre a mesma. Os cards são
+ * tópicos à parte; deles sobe só o desfecho, numa linha com a etiqueta do card, e a pergunta que
+ * é para você. A parte antiga está resumida (`fold`).
+ */
+export function lineOf(bot: string, cards: Card[]): { fold: Card["fold"]; items: TrailItem[] } {
+  const b = botOf(bot);
+  const mine = cards.filter((c) => c.bot === bot && c.stage !== "cancelado");
+  const items: TrailItem[] = [];
+  if (bot === "dudoo") {
+    items.push(
+      {
+        who: "voce",
+        text: "Preciso de um carrossel do lançamento do Verão para sexta.",
+        when: "seg 9h02",
+      },
+      {
+        who: "dudoo",
+        text: "Virou um card. Dei para o Reel, com o texto da Pena.",
+        when: "seg 9h03",
+        kind: "born",
+        card: "c03",
+      },
+    );
+  }
+  for (const c of mine) {
+    if (c.stage === "pronto")
+      items.push({ who: bot, text: c.summary, when: c.when, kind: "outcome", card: c.id });
+    else if (c.stage === "vez" && isMine(c))
+      items.push({
+        who: bot,
+        text: c.ask?.text ?? c.halt?.reason ?? "",
+        when: c.when,
+        kind: "ask",
+        card: c.id,
+      });
+    else if (c.stage === "vez")
+      items.push({
+        who: bot,
+        text: c.halt
+          ? `${c.halt.reason}. Avisou ${nameIn(turnOf(c))}.`
+          : `Parou e perguntou a ${nameIn(turnOf(c))}.`,
+        when: c.when,
+        kind: "outcome",
+        card: c.id,
+      });
+    for (const w of c.wakes ?? [])
+      items.push({
+        who: bot,
+        text: `Marcou para ${w.when}: ${w.note.toLowerCase()}.`,
+        when: c.when,
+        kind: "timer",
+        card: c.id,
+      });
+  }
+  items.push(
+    { who: "voce", text: "Como estão as suas coisas?", when: "há 5 min" },
+    { who: bot, text: statusLine(bot, cards), when: "há 5 min" },
+  );
+  const fold =
+    bot === "dudoo"
+      ? {
+          text: "A pauta de dezembro e quem decide o quê na equipe.",
+          items: [
+            { who: "voce", text: "DuDoo, em dezembro o foco é o Verão.", when: "2 dez" },
+            { who: "dudoo", text: "Anotado. Abro os cards do Verão na segunda.", when: "2 dez" },
+            {
+              who: "voce",
+              text: "Orçamento é com o Caio; atendimento, com a Bia.",
+              when: "2 dez",
+            },
+            {
+              who: "dudoo",
+              text: "Certo. Pergunta de anúncio vai para o Caio; de lead, para a Bia.",
+              when: "2 dez",
+            },
+          ],
+        }
+      : {
+          text: "O jeito de trabalhar que vocês combinaram.",
+          items: [
+            {
+              who: "voce",
+              text: `${b.name}, me avisa só quando terminar ou travar.`,
+              when: "28 nov",
+            },
+            { who: bot, text: "Combinado. No meio do caminho eu fico quieto.", when: "28 nov" },
+          ],
+        };
+  return { fold, items };
+}
+
+export interface DiaryEntry {
+  when: string;
+  /** O que fez. */
+  text: string;
+  card?: string;
+  /** O que avisou e a quem. Vazio: não avisou ninguém. */
+  told?: string;
+}
+
+/** O diário: o que o bot fez, quando, em que card, o que avisou e a quem. É o que a equipe vê em comum. */
+export function diaryOf(bot: string, cards: Card[]): DiaryEntry[] {
+  const out: DiaryEntry[] = [];
+  for (const c of cards.filter((x) => x.bot === bot)) {
+    const owner = nameIn(c.owner);
+    if (c.stage === "cancelado")
+      out.push({
+        when: c.closed?.when ?? c.when,
+        text: "Parou: o card foi cancelado.",
+        card: c.id,
+      });
+    else if (c.stage === "pronto")
+      out.push({ when: c.when, text: "Entregou.", card: c.id, told: `Avisou ${owner}` });
+    else if (isHalted(c))
+      out.push({
+        when: c.when,
+        text: `${c.halt!.reason}.`,
+        card: c.id,
+        told: `Avisou ${nameIn(turnOf(c))}`,
+      });
+    else if (c.stage === "vez")
+      out.push({
+        when: c.when,
+        text: "Parou para uma pergunta.",
+        card: c.id,
+        told: `Perguntou a ${nameIn(turnOf(c))}`,
+      });
+    else if (c.stage === "fazendo")
+      out.push({ when: c.when, text: `Passo ${c.steps[0]} de ${c.steps[1]}.`, card: c.id });
+    for (const t of c.trail.filter((x) => x.kind === "wake"))
+      out.push({ when: t.when, text: t.text, card: c.id });
+  }
+  return out;
+}
+
+/* ——— Dar o card pela conversa ——— */
+
+/** O pedido exige mais que uma resposta curta: vira um card. (No estudo, pelo verbo.) */
+export const looksLikeWork = (text: string) =>
+  /\b(faz|faça|cri[ae]|escrev[ae]|mont[ae]|preciso|quero|prepar[ae]|agend[ae]|envi[ae]|mand[ae]|ger[ae]|pesquis[ae]|revis[ae]|legend[ae])/i.test(
+    text,
+  );
+
+/** Um card novo, a partir de um pedido em texto. Entra na fila, com a animação de dar a carta. */
+export function newCard(title: string, bot: string, cards: Card[], deck?: string): Card {
+  // O título é o pedido, sem a menção e com a primeira letra maiúscula.
+  const clean = title.replace(/@[\wÀ-ÿ]+\s*/g, "").trim() || title;
+  return {
+    id: `n${cards.length + 1}`,
+    title: clean.charAt(0).toUpperCase() + clean.slice(1),
+    deck,
+    bot,
+    stage: "fila",
+    summary: "Acabou de entrar. Espera a vez.",
+    steps: [0, 3],
+    artifacts: [],
+    trail: [{ who: ME, text: title, when: "agora" }],
+    when: "agora",
+    cost: "0 créditos",
+    fresh: true,
+  };
 }

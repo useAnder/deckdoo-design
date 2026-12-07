@@ -14,11 +14,13 @@ import {
   CARDS,
   DECKS,
   STAGES,
-  STAGE_MOOD,
   botOf,
+  cardMood,
+  decideCard,
   guessBot,
+  isMine,
   type Card,
-  type Stage,
+  type Verdict,
 } from "./data.js";
 import { BotFace, useAttend } from "./face.js";
 import { DeckFan } from "./shelf.js";
@@ -33,7 +35,9 @@ import { DeckFan } from "./shelf.js";
 /**
  * A sua vez: o card em foco, com os que vêm depois atrás dele, as três ações e a mão em leque.
  * Seta para a direita aprova, para a esquerda devolve, espaço vira para a conversa. Com `bench`,
- * a bancada do card fica ao lado.
+ * a bancada do card fica ao lado. Na mão só entra o que espera **você**: o card que espera outra
+ * pessoa da equipe fica na mesa, com o nome dela. O card parado (teto, falha) também vem para a
+ * mão, com Continuar no lugar do verbo e o Cancelar.
  */
 export function FocusHand({
   cards,
@@ -44,7 +48,7 @@ export function FocusHand({
   menu = false,
 }: {
   cards: Card[];
-  onDecide: (id: string, stage: Stage) => void;
+  onDecide: (id: string, verdict: Verdict) => void;
   onReset: () => void;
   bench?: boolean;
   count?: boolean;
@@ -54,15 +58,18 @@ export function FocusHand({
   const [pick, setPick] = useState<string | null>(null);
   const [flipped, setFlipped] = useState(false);
   const [leave, setLeave] = useState<"left" | "right" | undefined>();
-  const hand = cards.filter((c) => c.stage === "vez");
+  const hand = cards.filter((c) => c.stage === "vez" && isMine(c));
   const current = hand.find((c) => c.id === pick) ?? hand[0];
   const working = cards.filter((c) => c.stage === "fazendo").length;
 
-  const decide = (dir: "left" | "right") => {
+  const decide = (dir: "left" | "right", verdict?: Verdict) => {
     if (!current || leave) return;
     setLeave(dir);
     window.setTimeout(() => {
-      onDecide(current.id, dir === "right" ? "pronto" : "fazendo");
+      onDecide(
+        current.id,
+        verdict ?? (dir === "left" ? "return" : current.halt ? "continue" : "approve"),
+      );
       setLeave(undefined);
       setFlipped(false);
       setPick(null);
@@ -123,6 +130,11 @@ export function FocusHand({
         />
       </div>
       <div className="bt-vez-actions">
+        {current.halt && (
+          <Button variant="subtle" color="gray" onClick={() => decide("left", "cancel")}>
+            Cancelar
+          </Button>
+        )}
         <Button
           variant="default"
           leftSection={<ArrowBendUpLeft size={16} />}
@@ -141,7 +153,7 @@ export function FocusHand({
           {flipped ? "Voltar ao card" : "Conversar"}
         </Button>
         <Button rightSection={<ArrowRight size={16} />} onClick={() => decide("right")}>
-          {current.ask?.action ?? "Aprovar"}
+          {current.halt?.action ?? current.ask?.action ?? "Aprovar"}
         </Button>
       </div>
       {!menu && hand.length > 1 && (
@@ -160,7 +172,7 @@ export function FocusHand({
                 setFlipped(false);
               }}
             >
-              <BotFace bot={botOf(c.bot)} size={22} mood="curioso" />
+              <BotFace bot={botOf(c.bot)} size={22} mood={cardMood(c)} />
               <b>{c.title}</b>
             </button>
           ))}
@@ -184,16 +196,17 @@ export function FocusHand({
               role="option"
               aria-selected={c.id === current.id}
               className="bt-vez-item"
+              data-halt={!!c.halt || undefined}
               data-active={c.id === current.id || undefined}
               onClick={() => {
                 setPick(c.id);
                 setFlipped(false);
               }}
             >
-              <BotFace bot={botOf(c.bot)} size={30} mood="curioso" />
+              <BotFace bot={botOf(c.bot)} size={30} mood={cardMood(c)} />
               <span>
                 <b>{c.title}</b>
-                <small>{c.ask?.text ?? c.summary}</small>
+                <small>{c.halt?.reason ?? c.ask?.text ?? c.summary}</small>
               </span>
               <time>{c.when}</time>
             </button>
@@ -219,7 +232,7 @@ function MiniCard({ card, onOpen }: { card: Card; onOpen: () => void }) {
       title={card.title}
       onClick={onOpen}
     >
-      <BotFace bot={botOf(card.bot)} size={22} mood={STAGE_MOOD[card.stage]} />
+      <BotFace bot={botOf(card.bot)} size={22} mood={cardMood(card)} />
       <span>{card.title}</span>
     </button>
   );
@@ -235,17 +248,21 @@ export function Home({
   goMesa,
   goDecks,
   openDeck,
+  talk,
 }: {
   cards: Card[];
   setCards: Dispatch<SetStateAction<Card[]>>;
   goMesa: () => void;
   goDecks: () => void;
   openDeck: (id: string) => void;
+  /** Abre a conversa com o DuDoo (a linha direta): o campo de cima é o começo dela. */
+  talk: () => void;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [text, setText] = useState("");
   const { attend, bind } = useAttend();
-  const waiting = cards.filter((c) => c.stage === "vez").length;
+  const waiting = cards.filter((c) => c.stage === "vez" && isMine(c)).length;
+  const others = cards.filter((c) => c.stage === "vez" && !isMine(c)).length;
   const working = cards.filter((c) => c.stage === "fazendo").length;
   const open = cards.find((c) => c.id === openId);
   // Na home, os decks com card esperando você vêm primeiro; o resto fica na biblioteca.
@@ -254,8 +271,8 @@ export function Home({
     .sort((a, b) => waitingIn(b.id) - waitingIn(a.id))
     .slice(0, HOME_DECKS);
 
-  const move = (id: string, stage: Stage) =>
-    setCards((cs) => cs.map((c) => (c.id === id ? { ...c, stage, fresh: false } : c)));
+  const decide = (id: string, verdict: Verdict) =>
+    setCards((cs) => cs.map((c) => (c.id === id ? decideCard(c, verdict) : c)));
   const give = () => {
     const title = text.trim();
     if (!title) return;
@@ -297,7 +314,13 @@ export function Home({
                 ? "1 card espera você."
                 : `${waiting} cards esperam você.`}
           </h2>
-          <p className="dd-muted">A turma segue com {working} em andamento.</p>
+          <p className="dd-muted">
+            A turma segue com {working} em andamento.
+            {others > 0 &&
+              (others === 1
+                ? " Mais 1 card espera outra pessoa."
+                : ` Mais ${others} esperam outras pessoas.`)}
+          </p>
         </div>
         <form
           className="bt-composer"
@@ -316,6 +339,14 @@ export function Home({
           <Button type="submit" disabled={!text.trim()}>
             Dar o card
           </Button>
+          <Button
+            variant="subtle"
+            color="gray"
+            leftSection={<ChatCircleDots size={16} />}
+            onClick={talk}
+          >
+            Conversar
+          </Button>
         </form>
       </header>
 
@@ -323,7 +354,7 @@ export function Home({
         <span className="dd-eyebrow">Sua vez</span>
         <FocusHand
           cards={cards}
-          onDecide={move}
+          onDecide={decide}
           onReset={() => setCards(CARDS)}
           count={false}
           menu
@@ -396,14 +427,11 @@ export function Home({
         <OpenCard
           card={open}
           onClose={() => setOpenId(null)}
-          onApprove={(c) => {
-            move(c.id, "pronto");
+          onDecide={(c, verdict) => {
+            decide(c.id, verdict);
             setOpenId(null);
           }}
-          onReturn={(c) => {
-            move(c.id, "fazendo");
-            setOpenId(null);
-          }}
+          onChange={(c) => setCards((cs) => cs.map((x) => (x.id === c.id ? c : x)))}
         />
       )}
     </div>

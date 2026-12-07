@@ -1,7 +1,7 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { Count } from "@deckdoo/design";
 import { DeckChip, StepDots } from "./card.js";
-import { STAGES, STAGE_MOOD, botOf, type Card, type Deck } from "./data.js";
+import { STAGES, botOf, cardMood, type Card, type Deck } from "./data.js";
 import { BotFace, BotStack } from "./face.js";
 
 /*
@@ -112,7 +112,7 @@ export function DeckFan({
             className="bt-fan-card"
             style={{ "--i": i - mid, "--a": Math.abs(i - mid) } as CSSProperties}
           >
-            <BotFace bot={botOf(c.bot)} size={24} mood={STAGE_MOOD[c.stage]} />
+            <BotFace bot={botOf(c.bot)} size={24} mood={cardMood(c)} />
             <b>{c.title}</b>
             <StepDots steps={c.steps} />
           </span>

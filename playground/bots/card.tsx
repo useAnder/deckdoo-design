@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ActionIcon, Button, Tooltip } from "@mantine/core";
 import {
+  Alarm,
   ArrowBendUpLeft,
+  ArrowCounterClockwise,
   ArrowRight,
   ArrowSquareOut,
   ArrowUUpLeft,
@@ -10,6 +12,8 @@ import {
   CardsThree,
   ChatCircleDots,
   Check,
+  Checks,
+  ClockCounterClockwise,
   FileText,
   Globe,
   HandPalm,
@@ -17,6 +21,8 @@ import {
   Link as LinkIcon,
   Paperclip,
   PaperPlaneTilt,
+  PauseCircle,
+  Repeat,
   ShieldCheck,
   Table,
   Wrench,
@@ -24,16 +30,27 @@ import {
 } from "@phosphor-icons/react";
 import { PillTabs, Status, type Tone } from "@deckdoo/design";
 import {
+  ME,
+  MEMOS,
+  RULE_ASK,
   STAGES,
-  STAGE_MOOD,
   botOf,
+  cardLabel,
+  cardMood,
   deckOf,
-  stageLabel,
+  isHalted,
+  isMine,
+  isPerson,
+  nameIn,
+  personOf,
+  turnOf,
   type Artifact,
   type Card,
   type Deck,
+  type Memo,
   type Stage,
   type TrailItem,
+  type Verdict,
 } from "./data.js";
 import { BotFace, useAttend } from "./face.js";
 
@@ -48,12 +65,20 @@ export const STAGE_TONE: Record<Stage, Tone> = {
   fazendo: "info",
   vez: "attention",
   pronto: "ok",
+  cancelado: "neutral",
 };
+
+/** O tom do card: o da casa, ou o do parado (sóbrio, sem cara de erro: quem fala é a interface). */
+export const cardTone = (c: Card): Tone => (isHalted(c) ? "danger" : STAGE_TONE[c.stage]);
 
 export function DeckChip({ deck, count }: { deck?: Deck; count?: number }) {
   return (
-    <span className="bt-deck-chip" data-loose={deck ? undefined : true}>
-      {deck && <CardsThree size={13} />}
+    <span
+      className="bt-deck-chip"
+      data-loose={deck ? undefined : true}
+      title={deck?.repeats ? `Rotina: os cards deste deck voltam ${deck.repeats}` : undefined}
+    >
+      {deck && (deck.repeats ? <Repeat size={13} /> : <CardsThree size={13} />)}
       {deck ? deck.name : "Avulso"}
       {count !== undefined && <b className="dd-num">{count}</b>}
     </span>
@@ -92,13 +117,30 @@ export function FlipButton({
   );
 }
 
+/** O avatar de uma pessoa da equipe: as iniciais na cor dela. Os bots têm rosto; as pessoas, não. */
+export function PersonFace({ who, size = 20 }: { who: string; size?: number }) {
+  const p = personOf(who);
+  return (
+    <span
+      className="bt-who"
+      data-person
+      title={p.name}
+      style={
+        {
+          width: size,
+          height: size,
+          fontSize: Math.max(8, size * 0.42),
+          "--bt-c": p.color,
+        } as CSSProperties
+      }
+    >
+      {p.initials}
+    </span>
+  );
+}
+
 function Who({ who, size = 20 }: { who: string; size?: number }) {
-  if (who === "voce")
-    return (
-      <span className="bt-who" style={{ width: size, height: size }}>
-        Vc
-      </span>
-    );
+  if (isPerson(who)) return <PersonFace who={who} size={size} />;
   if (who === "gate")
     return (
       <span className="bt-who" data-gate style={{ width: size, height: size }}>
@@ -108,6 +150,8 @@ function Who({ who, size = 20 }: { who: string; size?: number }) {
   return <BotFace bot={botOf(who)} size={size} />;
 }
 
+const whoName = (who: string) => (isPerson(who) ? personOf(who).name : botOf(who).name);
+
 export function Trail({ items, size }: { items: TrailItem[]; size?: number }) {
   return (
     <ol className="bt-trail">
@@ -116,6 +160,7 @@ export function Trail({ items, size }: { items: TrailItem[]; size?: number }) {
           <Who who={t.who} size={size} />
           <span className="bt-trail-text">
             {t.kind === "handoff" && <em>Passagem · </em>}
+            {t.kind === "decision" && <em>{whoName(t.who)} </em>}
             {t.text}
           </span>
           <time>{t.when}</time>
@@ -125,61 +170,288 @@ export function Trail({ items, size }: { items: TrailItem[]; size?: number }) {
   );
 }
 
+/** As marcas de hora do card: o lembrete que o faz dormir ("volta qui 18h") e a rotina. */
+export function CardMarks({ card }: { card: Card }) {
+  const wake = card.stage === "pronto" || card.stage === "cancelado" ? undefined : card.wakes?.[0];
+  if (!wake && !card.repeat) return null;
+  return (
+    <span className="bt-marks">
+      {wake && (
+        <span className="bt-mark" data-wake title={wake.note}>
+          <Alarm size={12} /> volta {wake.when}
+        </span>
+      )}
+      {card.repeat && (
+        <span className="bt-mark" title="Rotina: o card volta sozinho">
+          <Repeat size={12} /> {card.repeat}
+        </span>
+      )}
+    </span>
+  );
+}
+
 /**
- * A conversa do card, no verso dele: o padrão de chat (a sua fala à direita, a do bot à esquerda
- * com o rosto), com o que não é fala no meio, em linha: a ferramenta usada, a passagem de um bot
- * para o outro e a conferência da coluna. Reaproveita as classes de fala do pacote
- * (`.dd-chat-row`, `.dd-bubble`); o `ChatBubble` de lá só conhece o rosto do DuDoo.
+ * A etiqueta de um card dentro de uma conversa (a linha direta, a sala): o bot, o título e o
+ * estado, ao vivo. O clique abre o card. É o que sobe de um card para a conversa: nunca a
+ * transcrição dele.
  */
-export function Chat({ items, typing }: { items: TrailItem[]; typing?: string }) {
+export function CardTag({
+  card,
+  onOpen,
+  fresh,
+}: {
+  card: Card;
+  onOpen?: () => void;
+  fresh?: boolean;
+}) {
+  const inner = (
+    <>
+      <BotFace bot={botOf(card.bot)} size={20} mood={cardMood(card)} />
+      <b>{card.title}</b>
+      <Status tone={cardTone(card)}>{cardLabel(card)}</Status>
+    </>
+  );
+  return onOpen ? (
+    <button type="button" className="bt-tag" data-fresh={fresh || undefined} onClick={onOpen}>
+      {inner}
+    </button>
+  ) : (
+    <span className="bt-tag" data-fresh={fresh || undefined}>
+      {inner}
+    </span>
+  );
+}
+
+/** O texto de uma fala, com as menções (`@Pena`, `@todos`) em destaque. */
+function rich(text: string): ReactNode {
+  return text.split(/(@[\wÀ-ÿ]+)/g).map((part, i) =>
+    part.startsWith("@") ? (
+      <b key={i} className="bt-mention">
+        {part}
+      </b>
+    ) : (
+      part
+    ),
+  );
+}
+
+/**
+ * A conversa: do card (no verso dele), da linha direta com um bot e da sala. O padrão de chat (a
+ * sua fala à direita; a dos bots e a das outras pessoas à esquerda, com o rosto e o nome), com o
+ * que não é fala no meio, em linha: a ferramenta usada, a passagem de um bot para o outro, a
+ * conferência da coluna, a hora marcada, a decisão de uma pessoa, o desfecho de um card com a
+ * etiqueta dele, a pergunta e a rodada de `@todos`. Com `fold`, a parte antiga (já resumida para
+ * o modelo) fica recolhida atrás da marca "Resumido até aqui". Reaproveita as classes de fala do
+ * pacote (`.dd-chat-row`, `.dd-bubble`); o `ChatBubble` de lá só conhece o rosto do DuDoo.
+ */
+export function Chat({
+  items,
+  typing,
+  fold,
+  cards,
+  onOpenCard,
+  onDecide,
+  queueNote,
+}: {
+  items: TrailItem[];
+  typing?: string;
+  fold?: Card["fold"];
+  /** Os cards, para as etiquetas mostrarem o estado ao vivo. */
+  cards?: Card[];
+  onOpenCard?: (id: string) => void;
+  onDecide?: (id: string, verdict: Verdict) => void;
+  /** O que dizer embaixo da fala que espera a próxima rodada. */
+  queueNote?: string;
+}) {
   const box = useRef<HTMLDivElement>(null);
+  const [unfolded, setUnfolded] = useState(false);
   useEffect(() => {
     const el = box.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [items.length, typing]);
+
+  const tag = (id?: string, fresh?: boolean) => {
+    const c = cards?.find((x) => x.id === id);
+    return c ? (
+      <CardTag card={c} fresh={fresh} onOpen={onOpenCard ? () => onOpenCard(c.id) : undefined} />
+    ) : null;
+  };
+
+  const row = (t: TrailItem, i: number, list: TrailItem[], key: string) => {
+    const kind = t.kind ?? "msg";
+    if (kind === "tool")
+      return (
+        <p key={key} className="bt-chat-tool">
+          <Wrench size={13} />
+          <code className="dd-mono">{t.text}</code>
+          <span>{botOf(t.who).name}</span>
+          <time>{t.when}</time>
+        </p>
+      );
+    if (kind === "gate")
+      return (
+        <p key={key} className="bt-chat-note">
+          <ShieldCheck size={14} />
+          {t.text}
+        </p>
+      );
+    if (kind === "decision")
+      return (
+        <p key={key} className="bt-chat-note" data-decision>
+          <PersonFace who={t.who} size={18} />
+          <span>
+            <b>{personOf(t.who).name}</b> {t.text}
+          </span>
+          <time>{t.when}</time>
+        </p>
+      );
+    // O que o bot fez sem ter o que dizer: fica o registro, sem fala.
+    if (kind === "timer" || kind === "wake" || kind === "read")
+      return (
+        <p key={key} className="bt-chat-quiet">
+          {kind === "timer" ? (
+            <Alarm size={13} />
+          ) : kind === "wake" ? (
+            <ClockCounterClockwise size={13} />
+          ) : (
+            <Checks size={13} />
+          )}
+          <span>{t.text}</span>
+          <time>{t.when}</time>
+        </p>
+      );
+    if (kind === "round")
+      return (
+        <div key={key} className="bt-round">
+          <span className="bt-eyebrow">Rodada de @todos · {t.when}</span>
+          <ul>
+            {(t.replies ?? []).map((r) => (
+              <li key={r.who}>
+                <BotFace bot={botOf(r.who)} size={22} />
+                <b>{botOf(r.who).name}</b>
+                <span>{r.text}</span>
+              </li>
+            ))}
+          </ul>
+          {(t.passed ?? []).length > 0 && (
+            <p className="bt-round-passed">
+              <span>
+                {t.passed!.map((id) => (
+                  <BotFace key={id} bot={botOf(id)} size={16} mood="dormindo" />
+                ))}
+              </span>
+              {t.passed!.map((id) => botOf(id).name).join(", ")}{" "}
+              {t.passed!.length === 1 ? "passou a vez" : "passaram a vez"}
+            </p>
+          )}
+        </div>
+      );
+    if (kind === "outcome" || kind === "born" || kind === "ask") {
+      const c = cards?.find((x) => x.id === t.card);
+      const open = !!c && c.stage === "vez" && isMine(c);
+      return (
+        <div key={key} className="dd-chat-row dd-chat-enter">
+          <BotFace bot={botOf(t.who)} size={28} />
+          <div className="bt-chat-card" data-kind={kind}>
+            <small className="bt-chat-who">
+              {botOf(t.who).name}
+              {kind === "outcome" && " · desfecho"}
+              {kind === "born" && " · abriu um card"}
+              {kind === "ask" && (c?.halt ? " · parou" : " · pergunta para você")}
+              <time>{t.when}</time>
+            </small>
+            {kind === "born" && <span>{rich(t.text)}</span>}
+            {tag(t.card, kind === "born")}
+            {kind !== "born" && <span>{t.text}</span>}
+            {kind === "ask" && c && open && onDecide && (
+              <div className="bt-chat-card-actions">
+                {c.halt && (
+                  <Button
+                    size="compact-xs"
+                    variant="subtle"
+                    color="gray"
+                    onClick={() => onDecide(c.id, "cancel")}
+                  >
+                    Cancelar
+                  </Button>
+                )}
+                <Button
+                  size="compact-xs"
+                  variant="default"
+                  onClick={() => onDecide(c.id, "return")}
+                >
+                  Devolver
+                </Button>
+                <Button
+                  size="compact-xs"
+                  onClick={() => onDecide(c.id, c.halt ? "continue" : "approve")}
+                >
+                  {c.halt?.action ?? c.ask?.action ?? "Aprovar"}
+                </Button>
+              </div>
+            )}
+            {kind === "ask" && c && !open && (
+              <small className="bt-chat-card-done">Respondida.</small>
+            )}
+          </div>
+        </div>
+      );
+    }
+    const mine = t.who === ME;
+    const person = isPerson(t.who);
+    const prev = list[i - 1];
+    const first = prev?.who !== t.who || (prev?.kind ?? "msg") !== "msg";
+    const head = first || kind === "handoff";
+    return (
+      <div key={key} className="dd-chat-row dd-chat-enter" data-mine={mine || undefined}>
+        {!mine &&
+          (head ? (
+            person ? (
+              <PersonFace who={t.who} size={28} />
+            ) : (
+              <BotFace bot={botOf(t.who)} size={28} />
+            )
+          ) : (
+            <span className="dd-chat-gap" />
+          ))}
+        <div className="bt-chat-turn" data-mine={mine || undefined}>
+          <div className="dd-bubble" data-mine={mine || undefined}>
+            {!mine && head && (
+              <small className="bt-chat-who">
+                {whoName(t.who)}
+                {kind === "handoff" && " · passou o card adiante"}
+                <time>{t.when}</time>
+              </small>
+            )}
+            {rich(t.text)}
+          </div>
+          {t.queued && (
+            <small className="bt-chat-queued">
+              <ClockCounterClockwise size={12} /> {queueNote ?? "Na fila: entra na próxima rodada"}
+            </small>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="bt-chat" ref={box}>
-      {items.map((t, i) => {
-        const kind = t.kind ?? "msg";
-        if (kind === "tool")
-          return (
-            <p key={i} className="bt-chat-tool">
-              <Wrench size={13} />
-              <code className="dd-mono">{t.text}</code>
-              <span>{botOf(t.who).name}</span>
-              <time>{t.when}</time>
-            </p>
-          );
-        if (kind === "gate")
-          return (
-            <p key={i} className="bt-chat-note">
-              <ShieldCheck size={14} />
-              {t.text}
-            </p>
-          );
-        const mine = t.who === "voce";
-        const first = items[i - 1]?.who !== t.who || (items[i - 1]?.kind ?? "msg") !== "msg";
-        return (
-          <div key={i} className="dd-chat-row dd-chat-enter" data-mine={mine || undefined}>
-            {!mine &&
-              (first || kind === "handoff" ? (
-                <BotFace bot={botOf(t.who)} size={28} />
-              ) : (
-                <span className="dd-chat-gap" />
-              ))}
-            <div className="dd-bubble" data-mine={mine || undefined}>
-              {!mine && (first || kind === "handoff") && (
-                <small className="bt-chat-who">
-                  {botOf(t.who).name}
-                  {kind === "handoff" && " · passou o card adiante"}
-                  <time>{t.when}</time>
-                </small>
-              )}
-              {t.text}
-            </div>
+      {fold && (
+        <>
+          {unfolded && fold.items.map((t, i) => row(t, i, fold.items, `f${i}`))}
+          <div className="bt-chat-fold">
+            <span className="bt-eyebrow">Resumido até aqui</span>
+            <p>{fold.text}</p>
+            <button type="button" aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)}>
+              {unfolded
+                ? "Recolher o que veio antes"
+                : `Ver as ${fold.items.length} falas de antes`}
+            </button>
           </div>
-        );
-      })}
+        </>
+      )}
+      {items.map((t, i) => row(t, i, items, `i${i}`))}
       {typing && (
         <div className="dd-chat-row dd-chat-enter">
           <BotFace bot={botOf(typing)} size={28} mood="pensando" live />
@@ -199,21 +471,24 @@ export function Chat({ items, typing }: { items: TrailItem[]; typing?: string })
 export function BoardCard({
   card,
   onOpen,
-  onApprove,
+  onDecide,
   hideDeck,
 }: {
   card: Card;
   onOpen?: (card: Card) => void;
-  onApprove?: (card: Card) => void;
+  onDecide?: (card: Card, verdict: Verdict) => void;
   hideDeck?: boolean;
 }) {
   const [flipped, setFlipped] = useState(false);
   const { attend, bind } = useAttend();
   const bot = botOf(card.bot);
+  const turn = turnOf(card);
+  const halted = isHalted(card);
   return (
     <article
       className="bt-card"
       data-stage={card.stage}
+      data-halt={halted || undefined}
       data-flipped={flipped || undefined}
       data-fresh={card.fresh || undefined}
       {...bind}
@@ -228,9 +503,16 @@ export function BoardCard({
           <button type="button" className="bt-card-title" onClick={() => onOpen?.(card)}>
             {card.title}
           </button>
-          <p className="bt-card-text">{card.ask?.text ?? card.summary}</p>
+          {halted ? (
+            <p className="bt-card-text" data-halt>
+              <PauseCircle size={15} /> {card.halt!.reason}
+            </p>
+          ) : (
+            <p className="bt-card-text">{card.ask?.text ?? card.summary}</p>
+          )}
+          <CardMarks card={card} />
           <div className="bt-card-foot">
-            <BotFace bot={bot} size={26} mood={STAGE_MOOD[card.stage]} attend={attend} />
+            <BotFace bot={bot} size={26} mood={cardMood(card)} attend={attend} />
             <span className="bt-card-bot">{bot.name}</span>
             <span className="bt-card-meta">
               <StepDots steps={card.steps} />
@@ -241,9 +523,25 @@ export function BoardCard({
                 </span>
               )}
             </span>
-            {card.ask && card.stage === "vez" && (
-              <Button size="compact-xs" color="inverse" onClick={() => onApprove?.(card)}>
-                {card.ask.action}
+            {/* De quem é a vez: o seu card tem o botão; o de outra pessoa, o nome dela. */}
+            {turn &&
+              (turn === ME ? (
+                <Button
+                  size="compact-xs"
+                  color="inverse"
+                  onClick={() => onDecide?.(card, halted ? "continue" : "approve")}
+                >
+                  {card.halt?.action ?? card.ask?.action ?? "Aprovar"}
+                </Button>
+              ) : (
+                <span className="bt-turn" title={`Espera ${personOf(turn).name}`}>
+                  <PersonFace who={turn} size={18} />
+                  {personOf(turn).name}
+                </span>
+              ))}
+            {card.stage === "cancelado" && onDecide && (
+              <Button size="compact-xs" variant="default" onClick={() => onDecide(card, "reopen")}>
+                Reabrir
               </Button>
             )}
           </div>
@@ -337,10 +635,54 @@ const ARTIFACT_ICON: Record<Artifact["kind"], ReactNode> = {
   link: <LinkIcon size={15} />,
 };
 
+/**
+ * A caixa que pede uma pessoa: a pergunta do card (com o antes e o depois, e para quem ela é) ou,
+ * no card parado, o motivo. Depois da resposta, fica quem respondeu e quando.
+ */
 export function AskBox({ card, children }: { card: Card; children?: ReactNode }) {
+  const answer = [...card.trail].reverse().find((t) => t.kind === "decision");
+  if (card.stage === "cancelado")
+    return (
+      <div className="bt-ask" data-closed>
+        <span className="bt-ask-to">
+          <PersonFace who={card.closed?.by ?? ME} size={18} />
+          Cancelado por {nameIn(card.closed?.by)}, {card.closed?.when}
+        </span>
+        <p>O card saiu da mesa. Fica no deck dele, esmaecido, e dá para reabrir.</p>
+        {children}
+      </div>
+    );
+  if (card.halt && card.stage === "vez")
+    return (
+      <div className="bt-ask" data-halt>
+        <span className="bt-ask-to">
+          <PauseCircle size={16} /> Parado · espera {nameIn(turnOf(card))}
+        </span>
+        <strong>{card.halt.reason}</strong>
+        {card.halt.detail && (
+          <dl>
+            {card.halt.detail.map((d) => (
+              <div key={d.label}>
+                <dt>{d.label}</dt>
+                <dd>
+                  <span>{d.value}</span>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {children}
+      </div>
+    );
   if (!card.ask) return null;
   return (
     <div className="bt-ask">
+      {card.stage === "vez" && (
+        <span className="bt-ask-to">
+          <PersonFace who={turnOf(card) ?? ME} size={18} />
+          Pergunta para {nameIn(turnOf(card))}
+        </span>
+      )}
       <strong>{card.ask.text}</strong>
       {card.ask.changes && (
         <dl>
@@ -356,41 +698,75 @@ export function AskBox({ card, children }: { card: Card; children?: ReactNode })
           ))}
         </dl>
       )}
+      {card.stage !== "vez" && answer && (
+        <small className="bt-ask-done">
+          <Check size={13} /> {personOf(answer.who).name} {answer.text}, {answer.when}
+        </small>
+      )}
       {children}
     </div>
   );
 }
 
 /**
- * A conversa de um card com o campo de falar: o que você diz entra no chat e o bot responde em
- * seguida (a resposta é de exemplo). Vai dentro de um lugar invertido (`.dd-inverse`): o verso do
- * card grande e o painel do deck aberto.
+ * A conversa de um card com o campo de falar: o que você diz entra no chat e o bot responde (a
+ * resposta é de exemplo). Com o bot trabalhando, a fala não o interrompe: fica na fila, espera o
+ * fim do passo, e várias falas seguidas recebem uma resposta só. Vai dentro de um lugar invertido
+ * (`.dd-inverse`): o verso do card grande e o painel do deck aberto.
  */
 export function CardChat({ card }: { card: Card }) {
   const bot = botOf(card.bot);
+  const busy = card.stage === "fazendo";
   const [draft, setDraft] = useState("");
   const [said, setSaid] = useState<TrailItem[]>([]);
   const [typing, setTyping] = useState(false);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
+  const answer = (text: string) => {
+    setTyping(true);
+    timer.current = window.setTimeout(() => {
+      setTyping(false);
+      setSaid((x) => [...x, { who: card.bot, text, when: "agora" }]);
+    }, 1400);
+  };
   const say = () => {
     const text = draft.trim();
     if (!text) return;
     setDraft("");
-    setSaid((x) => [...x, { who: "voce", text, when: "agora" }]);
-    setTyping(true);
     window.clearTimeout(timer.current);
+    if (!busy) {
+      setSaid((x) => [...x, { who: ME, text, when: "agora" }]);
+      answer("Entendi. Ajusto isso e volto neste card.");
+      return;
+    }
+    // O bot está no meio de um passo: a fala espera. Cada fala nova adia a leitura.
+    setSaid((x) => [...x, { who: ME, text, when: "agora", queued: true }]);
+    setTyping(false);
     timer.current = window.setTimeout(() => {
-      setTyping(false);
-      setSaid((x) => [
-        ...x,
-        { who: card.bot, text: "Entendi. Ajusto isso e volto neste card.", when: "agora" },
-      ]);
-    }, 1400);
+      setSaid((x) => {
+        const n = x.filter((t) => t.queued).length;
+        const read: TrailItem = {
+          who: card.bot,
+          kind: "read",
+          when: "agora",
+          text:
+            n === 1
+              ? `${bot.name} terminou o passo e leu a sua mensagem.`
+              : `${bot.name} terminou o passo e leu as ${n} mensagens juntas.`,
+        };
+        return [...x.map((t) => ({ ...t, queued: false })), read];
+      });
+      answer("Li tudo de uma vez. Ajusto no próximo passo e sigo daqui.");
+    }, 3600);
   };
   return (
     <>
-      <Chat items={[...card.trail, ...said]} typing={typing ? card.bot : undefined} />
+      <Chat
+        items={[...card.trail, ...said]}
+        fold={card.fold}
+        typing={typing ? card.bot : undefined}
+        queueNote={`Na fila: entra quando ${bot.name} terminar este passo`}
+      />
       <form
         className="bt-steer"
         onSubmit={(e) => {
@@ -429,7 +805,12 @@ export function BigCard({
   const bot = botOf(card.bot);
   const { attend, bind } = useAttend();
   return (
-    <article className="bt-big" data-flipped={flipped || undefined} data-leave={leave}>
+    <article
+      className="bt-big"
+      data-stage={card.stage}
+      data-flipped={flipped || undefined}
+      data-leave={leave}
+    >
       <div className="bt-card-inner">
         <div className="bt-card-side bt-big-front" inert={flipped}>
           <div className="bt-card-top">
@@ -439,14 +820,15 @@ export function BigCard({
           </div>
           <h3 className="bt-big-title">{card.title}</h3>
           <div className="bt-big-bot" {...bind}>
-            <BotFace bot={bot} size={44} mood={STAGE_MOOD[card.stage]} live attend={attend} />
+            <BotFace bot={bot} size={44} mood={cardMood(card)} live attend={attend} />
             <span>
               <b>{bot.name}</b>
               <small>{bot.role}</small>
             </span>
-            <Status tone={STAGE_TONE[card.stage]}>{stageLabel(card.stage)}</Status>
+            <Status tone={cardTone(card)}>{cardLabel(card)}</Status>
           </div>
           <StageRail stage={card.stage} />
+          <CardMarks card={card} />
           <p className="bt-big-text">{card.summary}</p>
           <AskBox card={card}>{actions}</AskBox>
           {card.artifacts.length > 0 && (
@@ -482,7 +864,8 @@ export function BigCard({
 
 /* ——————————————————————————— a bancada ——————————————————————————— */
 
-export type BenchTab = "conversa" | "artefatos" | "navegador" | "ferramentas" | "memoria";
+export type BenchTab =
+  "conversa" | "artefatos" | "navegador" | "ferramentas" | "memoria" | "lembretes";
 
 function effectOf(tool: string): { label: string; tone: Tone } {
   if (/agendar|enviar|send|whatsapp/i.test(tool)) return { label: "Envia", tone: "attention" };
@@ -558,31 +941,104 @@ const benchTab = (value: BenchTab, label: string, icon: ReactNode, count?: numbe
   ),
 });
 
+/** Uma nota da memória: quem anotou, sobre o quê, e o Desfazer (o bot grava sem perguntar). */
+export function NoteLine({ memo }: { memo: Memo }) {
+  const [undone, setUndone] = useState(false);
+  return (
+    <li className="bt-note" data-undone={undone || undefined}>
+      <BotFace bot={botOf(memo.scope)} size={20} />
+      <span>
+        <span className="bt-note-text">{memo.text}</span>
+        <small>
+          {botOf(memo.scope).name} anotou{memo.about ? ` · ${memo.about}` : ""} · {memo.when}
+        </small>
+      </span>
+      <Button
+        size="compact-xs"
+        variant="subtle"
+        color="gray"
+        leftSection={undone ? undefined : <ArrowCounterClockwise size={12} />}
+        onClick={() => setUndone(!undone)}
+      >
+        {undone ? "Refazer" : "Desfazer"}
+      </Button>
+    </li>
+  );
+}
+
+/** O que o bot quer que vire regra: a única escrita da memória que pede uma pessoa. */
+export function RuleAsk({ bot }: { bot: string }) {
+  const [kept, setKept] = useState<"none" | "kept" | "dropped">("none");
+  return (
+    <div className="bt-memory-ask">
+      <p>“{RULE_ASK[bot] ?? RULE_ASK.dudoo}”</p>
+      {kept === "none" ? (
+        <div>
+          <Button
+            size="compact-sm"
+            variant="subtle"
+            color="gray"
+            onClick={() => setKept("dropped")}
+          >
+            Dispensar
+          </Button>
+          <Button size="compact-sm" color="inverse" onClick={() => setKept("kept")}>
+            Guardar
+          </Button>
+        </div>
+      ) : (
+        <small>
+          {kept === "kept"
+            ? "Virou regra do workspace. Entra em toda rodada."
+            : "Dispensado. Fica só como nota."}
+        </small>
+      )}
+    </div>
+  );
+}
+
 /**
  * A bancada: o que o card produziu e usou, ao lado dele. Artefatos (o que ficou pronto),
  * Navegador (o que o bot está vendo, com "Assumir"), Ferramentas (cada chamada com o efeito
- * dela e a conferência da coluna) e Memória (o que ele usou e o que quer lembrar). Com `chat`
- * (o deck aberto, onde o card não vira), a conversa é a primeira aba e a bancada abre nela. Quem
- * passa `tab` e `onTab` guarda a aba por fora (ela continua a mesma de um card para o outro).
+ * dela e a conferência da coluna), Memória (o que ele usou, o que anotou sozinho e o que quer
+ * que vire regra) e Lembretes (as horas marcadas do card, com cancelar). Com `chat` (o deck
+ * aberto, onde o card não vira), a conversa é a primeira aba e a bancada abre nela. Quem passa
+ * `tab` e `onTab` guarda a aba por fora (ela continua a mesma de um card para o outro).
  */
 export function Bench({
   card,
   chat = false,
   tab: tabProp,
   onTab,
+  onChange,
 }: {
   card: Card;
   chat?: boolean;
   tab?: BenchTab;
   onTab?: (tab: BenchTab) => void;
+  /** O card mudou pela bancada (um lembrete cancelado). Sem isso, a mudança fica só aqui. */
+  onChange?: (card: Card) => void;
 }) {
   const [own, setOwn] = useState<BenchTab>(chat ? "conversa" : "artefatos");
   const tab = tabProp ?? own;
   const setTab = onTab ?? setOwn;
-  const [kept, setKept] = useState<"none" | "kept" | "dropped">("none");
+  const [gone, setGone] = useState<string[]>([]);
   const bot = botOf(card.bot);
   const live = card.stage === "fazendo";
   const tools = card.trail.filter((t) => t.kind === "tool");
+  const wakes = (card.wakes ?? []).filter((w) => !gone.includes(w.id));
+  const rules = MEMOS.filter(
+    (m) => m.kind === "regra" && (m.scope === "workspace" || m.scope === card.bot),
+  );
+  const born = MEMOS.filter((m) => m.kind === "nota" && m.card === card.id);
+  const notes =
+    born.length > 0
+      ? born
+      : MEMOS.filter((m) => m.kind === "nota" && m.scope === card.bot).slice(0, 1);
+  const cancelWake = (id: string) => {
+    setGone((g) => [...g, id]);
+    onChange?.({ ...card, wakes: (card.wakes ?? []).filter((w) => w.id !== id) });
+  };
   return (
     <aside className="bt-bench" aria-label="Bancada do card" data-tab={tab}>
       <div className="bt-bench-tabs">
@@ -605,6 +1061,12 @@ export function Bench({
               tools.length + (card.ask ? 1 : 0) || undefined,
             ),
             benchTab("memoria", "Memória", <Brain size={16} />),
+            benchTab(
+              "lembretes",
+              "Lembretes",
+              <Alarm size={16} />,
+              wakes.length + (card.repeat ? 1 : 0) || undefined,
+            ),
           ]}
         />
       </div>
@@ -711,33 +1173,62 @@ export function Bench({
           <div className="bt-memory">
             <span className="bt-eyebrow">Usou neste card</span>
             <ul>
-              <li>Tom de voz: próximo, direto, sem gírias.</li>
-              <li>A cliente não usa a palavra “promoção”.</li>
-              <li>Fotos sempre com modelos reais, nunca banco de imagens.</li>
+              {rules.map((m) => (
+                <li key={m.id}>{m.text}</li>
+              ))}
             </ul>
-            <span className="bt-eyebrow">Quer lembrar</span>
-            <div className="bt-memory-ask">
-              <p>“As quintas às 9h abrem mais e-mails nesta lista.”</p>
-              {kept === "none" ? (
-                <div>
-                  <Button
-                    size="compact-sm"
-                    variant="subtle"
-                    color="gray"
-                    onClick={() => setKept("dropped")}
-                  >
-                    Dispensar
-                  </Button>
-                  <Button size="compact-sm" color="inverse" onClick={() => setKept("kept")}>
-                    Guardar
-                  </Button>
-                </div>
-              ) : (
-                <small>
-                  {kept === "kept" ? "Guardado na memória do workspace." : "Dispensado."}
-                </small>
-              )}
-            </div>
+            <span className="bt-eyebrow">Anotou</span>
+            <ul>
+              {notes.map((m) => (
+                <NoteLine key={m.id} memo={m} />
+              ))}
+            </ul>
+            <span className="bt-eyebrow">Quer que vire regra</span>
+            <RuleAsk bot={card.bot} />
+            <p className="bt-bench-note">
+              A nota o bot grava sozinho, e dá para desfazer. A regra passa a entrar em toda rodada:
+              só vale com o sim de uma pessoa.
+            </p>
+          </div>
+        )}
+        {tab === "lembretes" && (
+          <div className="bt-wakes">
+            {card.repeat && (
+              <div className="bt-wake" data-repeat>
+                <Repeat size={18} />
+                <span>
+                  <b>{card.repeat}</b>
+                  <small>Rotina: o card volta sozinho, com a mesma instrução.</small>
+                </span>
+              </div>
+            )}
+            {wakes.map((w) => (
+              <div key={w.id} className="bt-wake">
+                <Alarm size={18} />
+                <span>
+                  <b>{w.when}</b>
+                  <small>{w.note}</small>
+                  <small>Marcado por {isPerson(w.by) ? nameIn(w.by) : botOf(w.by).name}</small>
+                </span>
+                <Button
+                  size="compact-xs"
+                  variant="subtle"
+                  color="gray"
+                  onClick={() => cancelWake(w.id)}
+                >
+                  Cancelar
+                </Button>
+              </div>
+            ))}
+            {wakes.length === 0 && !card.repeat && (
+              <p className="bt-bench-empty">
+                Nenhuma hora marcada. Quando o bot marcar um lembrete para voltar a este card, ele
+                aparece aqui, e você pode cancelar.
+              </p>
+            )}
+            <p className="bt-bench-note">
+              Ser acordado não obriga o bot a falar: sem novidade, fica só um registro na conversa.
+            </p>
           </div>
         )}
       </div>
@@ -747,28 +1238,49 @@ export function Bench({
 
 /* ——————————————————————————— o card aberto ——————————————————————————— */
 
+/**
+ * Os botões de quem decide. Na pergunta: Devolver e o verbo dela. No parado: Cancelar, Devolver
+ * e Continuar. No cancelado: Reabrir. O card que espera outra pessoa não tem botão: só o nome dela.
+ */
 export function AskActions({
   card,
-  onApprove,
-  onReturn,
+  onDecide,
 }: {
   card: Card;
-  onApprove: () => void;
-  onReturn: () => void;
+  onDecide: (verdict: Verdict) => void;
 }) {
-  if (!card.ask || card.stage !== "vez") return null;
+  if (card.stage === "cancelado")
+    return (
+      <div className="bt-ask-actions">
+        <Button variant="default" size="xs" onClick={() => onDecide("reopen")}>
+          Reabrir
+        </Button>
+      </div>
+    );
+  if (card.stage !== "vez" || (!card.ask && !card.halt)) return null;
+  if (!isMine(card))
+    return (
+      <p className="bt-ask-other">
+        Só {nameIn(turnOf(card))} responde. Você pode conversar no card enquanto isso.
+      </p>
+    );
   return (
     <div className="bt-ask-actions">
+      {card.halt && (
+        <Button variant="subtle" color="gray" size="xs" onClick={() => onDecide("cancel")}>
+          Cancelar
+        </Button>
+      )}
       <Button
         variant="default"
         size="xs"
         leftSection={<ArrowBendUpLeft size={14} />}
-        onClick={onReturn}
+        onClick={() => onDecide("return")}
       >
         Devolver
       </Button>
-      <Button size="xs" onClick={onApprove}>
-        {card.ask.action}
+      <Button size="xs" onClick={() => onDecide(card.halt ? "continue" : "approve")}>
+        {card.halt?.action ?? card.ask?.action}
       </Button>
     </div>
   );
@@ -778,13 +1290,13 @@ export function AskActions({
 export function OpenCard({
   card,
   onClose,
-  onApprove,
-  onReturn,
+  onDecide,
+  onChange,
 }: {
   card: Card;
   onClose: () => void;
-  onApprove: (card: Card) => void;
-  onReturn: (card: Card) => void;
+  onDecide: (card: Card, verdict: Verdict) => void;
+  onChange?: (card: Card) => void;
 }) {
   const [flipped, setFlipped] = useState(false);
   useEffect(() => {
@@ -810,16 +1322,10 @@ export function OpenCard({
             card={card}
             flipped={flipped}
             onFlip={setFlipped}
-            actions={
-              <AskActions
-                card={card}
-                onApprove={() => onApprove(card)}
-                onReturn={() => onReturn(card)}
-              />
-            }
+            actions={<AskActions card={card} onDecide={(v) => onDecide(card, v)} />}
           />
         </div>
-        <Bench key={card.id} card={card} />
+        <Bench key={card.id} card={card} onChange={onChange} />
         <ActionIcon
           className="bt-open-close"
           variant="default"

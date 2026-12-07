@@ -1,6 +1,7 @@
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
   type Dispatch,
@@ -51,35 +52,43 @@ import {
   BoardCard,
   DeckChip,
   FlipButton,
+  CardMarks,
   OpenCard,
+  PersonFace,
   Pile,
-  STAGE_TONE,
   StepDots,
+  cardTone,
   type BenchTab,
 } from "./card.js";
 import {
   BOTS,
   CARDS,
   DECKS,
+  ME,
   SHELVED,
   STAGES,
-  STAGE_MOOD,
   addDeck,
   botOf,
+  cardLabel,
+  cardMood,
+  decideCard,
   deckOf,
   guessBot,
   doingOf,
   moodOf,
   stageLabel,
+  turnOf,
   type Bot,
   type Card,
   type Deck,
-  type Stage,
+  type Verdict,
 } from "./data.js";
+import { BotPage } from "./botpage.js";
 import { BotFace, BotStack, useAttend } from "./face.js";
 import { FocusHand, Home } from "./home.js";
 import { Biblioteca } from "./library.js";
 import { Maker } from "./maker.js";
+import { Sala } from "./sala.js";
 import { DeckFan, ShelfDeck } from "./shelf.js";
 import "../kitchen.css";
 import "./bots.css";
@@ -87,19 +96,24 @@ import "./bots.css";
 /**
  * O estudo de bots, cards e decks (`/bots.html`): a interface do app de bots do DeckDoo
  * (`EloquentCore/docs/bots-e-board.md`), pensada em cards e não em conversa. A home (`home.tsx`)
- * e sete vistas de estudo (criar um bot está em `maker.tsx`, a biblioteca de decks em
- * `library.tsx`): a turma (os bots como a família do DuDoo), o card e o deck (o átomo e o
- * agrupamento), a mesa (o board com raias), a sua vez (só o que espera
- * você), os decks (a biblioteca) e o deck aberto (o leque e a vida do card). Os cards são os
- * mesmos em todas as vistas. É estudo: nada daqui está no pacote.
+ * e nove vistas de estudo (criar um bot está em `maker.tsx`, a biblioteca de decks em
+ * `library.tsx`, a página do bot em `botpage.tsx`, a sala em `sala.tsx`): a turma (os bots como
+ * a família do DuDoo), o bot (a linha direta, a memória, os lembretes e o diário dele), o card e
+ * o deck (o átomo e o agrupamento), a mesa (o board com raias), a sala (o chat em grupo da mesa,
+ * onde conversar vira card), a sua vez (só o que espera você), os decks (a biblioteca) e o deck
+ * aberto (o leque e a vida do card). Os cards são os mesmos em todas as vistas, e o produto é de
+ * equipe: cada card que para espera uma pessoa, que pode não ser você. É estudo: nada daqui está
+ * no pacote.
  */
 
 const VIEWS = [
   { value: "inicio", label: "Início" },
   { value: "turma", label: "A turma" },
+  { value: "bot", label: "O bot" },
   { value: "criar", label: "Criar um bot" },
   { value: "card", label: "Card e deck" },
   { value: "mesa", label: "A mesa" },
+  { value: "sala", label: "A sala" },
   { value: "vez", label: "Sua vez" },
   { value: "decks", label: "Decks" },
   { value: "deck", label: "Deck aberto" },
@@ -148,6 +162,17 @@ function Estudo() {
   // O deck em foco na mesa (a mesa mostra só os cards dele).
   const [mesaFocus, setMesaFocus] = useState<string | null>(null);
   const [, redraw] = useState(0);
+  // O bot da página do bot (a linha direta): o último em que alguém clicou.
+  const [botId, setBotId] = useState("dudoo");
+  // O cancelado sai da mesa, da home e da biblioteca; continua no deck dele, esmaecido.
+  const live = cards.filter((c) => c.stage !== "cancelado");
+  const decide = (id: string, verdict: Verdict) =>
+    setCards((cs) => cs.map((c) => (c.id === id ? decideCard(c, verdict) : c)));
+  const change = (card: Card) => setCards((cs) => cs.map((c) => (c.id === card.id ? card : c)));
+  const openBot = (id: string) => {
+    setBotId(id);
+    go("bot");
+  };
   const openDeck = (id: string) => {
     setDeckId(id);
     go("deck");
@@ -183,14 +208,26 @@ function Estudo() {
 
       {view === "inicio" && (
         <Home
-          cards={cards}
+          cards={live}
           setCards={setCards}
           goMesa={() => go("mesa")}
           goDecks={() => go("decks")}
           openDeck={openDeck}
+          talk={() => openBot("dudoo")}
         />
       )}
-      {view === "turma" && <Turma made={made} go={go} />}
+      {view === "turma" && <Turma made={made} go={go} openBot={openBot} />}
+      {view === "bot" && (
+        <BotPage
+          bots={[...BOTS, ...made]}
+          botId={botId}
+          setBotId={setBotId}
+          cards={cards}
+          setCards={setCards}
+          decide={decide}
+          change={change}
+        />
+      )}
       {view === "criar" && (
         <Maker
           onCreate={(bot) => {
@@ -202,17 +239,29 @@ function Estudo() {
       {view === "card" && <CardEDeck openDeck={openDeck} />}
       {view === "mesa" && (
         <Mesa
-          allCards={cards}
+          allCards={live}
+          gone={cards.filter((c) => c.stage === "cancelado")}
           setCards={setCards}
+          decide={decide}
+          change={change}
           focus={mesaFocus}
           setFocus={setMesaFocus}
           openDeck={openDeck}
         />
       )}
-      {view === "vez" && <SuaVez cards={cards} setCards={setCards} />}
+      {view === "sala" && (
+        <Sala
+          cards={cards}
+          setCards={setCards}
+          decide={decide}
+          change={change}
+          goMesa={() => go("mesa")}
+        />
+      )}
+      {view === "vez" && <SuaVez cards={live} setCards={setCards} decide={decide} />}
       {view === "decks" && (
         <Biblioteca
-          cards={cards}
+          cards={live}
           setCards={setCards}
           openDeck={openDeck}
           seeOnTable={seeOnTable}
@@ -222,7 +271,8 @@ function Estudo() {
       {view === "deck" && (
         <DeckAberto
           cards={cards}
-          setCards={setCards}
+          decide={decide}
+          change={change}
           deckId={deckId}
           setDeckId={setDeckId}
           goDecks={() => go("decks")}
@@ -261,14 +311,14 @@ function Sec({ title, note, children }: { title: string; note?: ReactNode; child
 
 /* ——————————————————————————— 1. a turma ——————————————————————————— */
 
-function BotTile({ bot }: { bot: Bot }) {
+function BotTile({ bot, onOpen }: { bot: Bot; onOpen: () => void }) {
   const { attend, bind } = useAttend();
   return (
-    <div className="bt-tile" {...bind}>
+    <button type="button" className="bt-tile bt-tile-open" onClick={onOpen} {...bind}>
       <BotFace bot={bot} size={88} mood={bot.rest} live attend={attend} label={bot.name} />
       <b>{bot.name}</b>
       <span className="dd-muted">{bot.role}</span>
-    </div>
+    </button>
   );
 }
 
@@ -278,6 +328,7 @@ const MOMENTS: { stage: string; mood: DuDooMood; bot: string; note: string }[] =
   { stage: "Conferindo", mood: "focado", bot: "selo", note: "Lê linha a linha." },
   { stage: "Sua vez", mood: "curioso", bot: "reel", note: "É uma pergunta dele: olha para você." },
   { stage: "Pronto", mood: "feliz", bot: "lupa", note: "Entregou. De vez em quando, ri." },
+  { stage: "Parado", mood: "de-canto", bot: "alo", note: "Travou: olha de lado e espera alguém." },
   { stage: "Sem cards", mood: "dormindo", bot: "regua", note: "Descansa até chegar um card." },
 ];
 
@@ -297,16 +348,24 @@ function BotRow({ bot, cards }: { bot: Bot; cards: Card[] }) {
   );
 }
 
-function Turma({ made, go }: { made: Bot[]; go: (v: View) => void }) {
+function Turma({
+  made,
+  go,
+  openBot,
+}: {
+  made: Bot[];
+  go: (v: View) => void;
+  openBot: (id: string) => void;
+}) {
   return (
     <>
       <Sec
         title="DuDoo e a turma"
-        note="Os oito que vêm prontos: cada um é o objeto do papel dele com os olhos do DuDoo, a mesma regra do ícone de cada app. Os que você cria nascem no gerador, em formas simples. Passe o mouse: cada um tem o seu gesto e depois segue o ponteiro com o olhar."
+        note="Os oito que vêm prontos: cada um é o objeto do papel dele com os olhos do DuDoo, a mesma regra do ícone de cada app. Os que você cria nascem no gerador, em formas simples. Passe o mouse: cada um tem o seu gesto e depois segue o ponteiro com o olhar. O clique abre a página do bot, com a conversa contínua com ele."
       >
         <div className="bt-team">
           {[...BOTS, ...made].map((b) => (
-            <BotTile key={b.id} bot={b} />
+            <BotTile key={b.id} bot={b} onOpen={() => openBot(b.id)} />
           ))}
           <button type="button" className="bt-tile bt-tile-new" onClick={() => go("criar")}>
             <span className="bt-tile-plus">
@@ -445,6 +504,26 @@ function CardEDeck({ openDeck }: { openDeck: (id: string) => void }) {
       </Sec>
 
       <Sec
+        title="O que mais um card diz"
+        note="Parado: bateu num teto ou falhou, e espera uma pessoa como o card da sua vez, em outro tom e com o motivo no lugar da pergunta. De outra pessoa: o card espera alguém da equipe, e mostra quem. Dormindo: o bot marcou uma hora para voltar. De rotina: volta sozinho. Cancelado: saiu da mesa e fica no deck, esmaecido."
+      >
+        <div className="bt-four bt-five">
+          {[
+            ["Parado", "c16"],
+            ["Espera outra pessoa", "c12"],
+            ["Hora marcada", "c19"],
+            ["Rotina", "c07"],
+            ["Cancelado", "c18"],
+          ].map(([label, id]) => (
+            <div key={id}>
+              <span className="dd-eyebrow">{label}</span>
+              <BoardCard card={CARDS.find((c) => c.id === id)!} />
+            </div>
+          ))}
+        </div>
+      </Sec>
+
+      <Sec
         title="O deck"
         note="O que merece ficar junto vira um deck: um lançamento, a rotina da semana, uma fila de leads. Fechado, é uma pilha; com o mouse, abre em leque; no clique, abre inteiro."
       >
@@ -514,31 +593,82 @@ function LaneDeck({ deck, cards }: { deck?: Deck; cards: Card[] }) {
   );
 }
 
+/** O card na mão: qual é, o tamanho dele e por onde foi pego. */
+type Drag = {
+  id: string;
+  hideDeck: boolean;
+  w: number;
+  dx: number;
+  dy: number;
+  x: number;
+  y: number;
+};
+
+// Uma imagem vazia no lugar da imagem de arrasto do navegador, que fotografa o card achatado
+// (o verso por cima, espelhado) e meio transparente. Quem acompanha o cursor é o card levantado.
+const NO_GHOST = new Image();
+NO_GHOST.src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
 function Mesa({
   allCards,
+  gone,
   setCards,
+  decide,
+  change,
   focus,
   setFocus,
   openDeck,
 }: {
   allCards: Card[];
+  /** Os cancelados: fora das casas, numa gaveta no pé da mesa. */
+  gone: Card[];
   setCards: SetCards;
+  decide: (id: string, verdict: Verdict) => void;
+  change: (card: Card) => void;
   /** O deck em foco: a mesa mostra só os cards dele. */
   focus: string | null;
   setFocus: (id: string | null) => void;
   openDeck: (id: string) => void;
 }) {
   const focusDeck = deckOf(focus ?? undefined);
-  const cards = focus ? allCards.filter((c) => c.deck === focus) : allCards;
+  // A mesa é da equipe: por padrão mostra os cards de todos; "Minhas" deixa só os que você
+  // pediu e os que esperam você.
+  const [whose, setWhose] = useState<"todos" | "minhas">("todos");
+  const cards = (focus ? allCards.filter((c) => c.deck === focus) : allCards).filter(
+    (c) => whose === "todos" || (c.owner ?? ME) === ME || turnOf(c) === ME,
+  );
   const [mode, setMode] = useState<LaneMode>("bots");
   const [openId, setOpenId] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [who, setWho] = useState("auto");
-  const open = allCards.find((c) => c.id === openId);
+  const open = [...allCards, ...gone].find((c) => c.id === openId);
 
-  const move = (id: string, stage: Stage) =>
-    setCards((cs) => cs.map((c) => (c.id === id ? { ...c, stage, fresh: false } : c)));
-  const approve = (c: Card) => move(c.id, "pronto");
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const ghost = useRef<HTMLDivElement>(null);
+  const dragging = useRef(false);
+  const dragCard = drag ? allCards.find((c) => c.id === drag.id) : undefined;
+
+  useEffect(() => {
+    if (!drag) return;
+    const follow = (e: DragEvent) => {
+      if (ghost.current)
+        ghost.current.style.transform = `translate(${e.clientX - drag.dx}px, ${e.clientY - drag.dy}px)`;
+    };
+    // Solto num deck, o card pode mudar de casa e o dragend dele não chega: o drop encerra também.
+    const end = () => {
+      dragging.current = false;
+      setDrag(null);
+    };
+    document.addEventListener("dragover", follow);
+    document.addEventListener("drop", end, true);
+    document.addEventListener("dragend", end, true);
+    return () => {
+      document.removeEventListener("dragover", follow);
+      document.removeEventListener("drop", end, true);
+      document.removeEventListener("dragend", end, true);
+    };
+  }, [drag]);
+
   const give = () => {
     const title = text.trim();
     if (!title) return;
@@ -587,17 +717,38 @@ function Mesa({
   const render = (c: Card, hideDeck = false) => (
     <div
       className="bt-drag"
+      data-dragging={drag?.id === c.id || undefined}
       draggable
       onDragStart={(e) => {
         e.dataTransfer.setData("text/plain", c.id);
         e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setDragImage(NO_GHOST, 0, 0);
+        const box = e.currentTarget.getBoundingClientRect();
+        const start: Drag = {
+          id: c.id,
+          hideDeck: hideDeck || !!focus,
+          w: box.width,
+          dx: e.clientX - box.left,
+          dy: e.clientY - box.top,
+          x: e.clientX,
+          y: e.clientY,
+        };
+        // Só depois do dragstart: mexer na página dentro dele cancela o arrasto no Chrome.
+        dragging.current = true;
+        setTimeout(() => {
+          if (dragging.current) setDrag(start);
+        }, 0);
+      }}
+      onDragEnd={() => {
+        dragging.current = false;
+        setDrag(null);
       }}
     >
       <BoardCard
         card={c}
         hideDeck={hideDeck || !!focus}
         onOpen={(x) => setOpenId(x.id)}
-        onApprove={approve}
+        onDecide={(x, verdict) => decide(x.id, verdict)}
       />
     </div>
   );
@@ -653,15 +804,26 @@ function Mesa({
             Dar o card
           </Button>
         </form>
-        <SegmentedControl
-          value={mode}
-          onChange={(v) => setMode(v as LaneMode)}
-          data={[
-            { value: "bots", label: "Raias por bot" },
-            { value: "decks", label: "Raias por deck" },
-            { value: "none", label: "Sem raias" },
-          ]}
-        />
+        <div className="bt-mesa-switches">
+          <SegmentedControl
+            value={whose}
+            onChange={(v) => setWhose(v as "todos" | "minhas")}
+            aria-label="De quem são os cards"
+            data={[
+              { value: "todos", label: "De todos" },
+              { value: "minhas", label: "Minhas" },
+            ]}
+          />
+          <SegmentedControl
+            value={mode}
+            onChange={(v) => setMode(v as LaneMode)}
+            data={[
+              { value: "bots", label: "Raias por bot" },
+              { value: "decks", label: "Raias por deck" },
+              { value: "none", label: "Sem raias" },
+            ]}
+          />
+        </div>
       </div>
 
       <div className="bt-shelf">
@@ -706,7 +868,7 @@ function Mesa({
           {mode !== "none" && <div className="bt-corner" />}
           {STAGES.map((s) => (
             <div key={s.id} className="bt-col-head" data-stage={s.id}>
-              <b>{s.label}</b>
+              <b>{s.id === "vez" && whose === "todos" ? "Vez de alguém" : s.label}</b>
               <Count>{cards.filter((c) => c.stage === s.id).length}</Count>
               <small className="dd-muted">{s.hint}</small>
             </div>
@@ -724,18 +886,50 @@ function Mesa({
         </div>
       </div>
 
+      {gone.length > 0 && (
+        <details className="bt-gone">
+          <summary>
+            Cancelados <Count>{gone.length}</Count>
+            <span className="dd-muted">
+              Saíram da mesa. Cada um continua no deck dele, e dá para reabrir.
+            </span>
+          </summary>
+          <div className="bt-gone-list">
+            {gone.map((c) => (
+              <BoardCard
+                key={c.id}
+                card={c}
+                onOpen={(x) => setOpenId(x.id)}
+                onDecide={(x, verdict) => decide(x.id, verdict)}
+              />
+            ))}
+          </div>
+        </details>
+      )}
+
+      {drag && dragCard && (
+        <div
+          ref={ghost}
+          className="bt-held"
+          aria-hidden
+          style={{
+            width: drag.w,
+            transform: `translate(${drag.x - drag.dx}px, ${drag.y - drag.dy}px)`,
+          }}
+        >
+          <BoardCard card={{ ...dragCard, fresh: false }} hideDeck={drag.hideDeck} />
+        </div>
+      )}
+
       {open && (
         <OpenCard
           card={open}
           onClose={() => setOpenId(null)}
-          onApprove={(c) => {
-            approve(c);
+          onDecide={(c, verdict) => {
+            decide(c.id, verdict);
             setOpenId(null);
           }}
-          onReturn={(c) => {
-            move(c.id, "fazendo");
-            setOpenId(null);
-          }}
+          onChange={change}
         />
       )}
     </>
@@ -759,7 +953,15 @@ function WorkingBot({ card }: { card: Card }) {
   );
 }
 
-function SuaVez({ cards, setCards }: { cards: Card[]; setCards: SetCards }) {
+function SuaVez({
+  cards,
+  setCards,
+  decide,
+}: {
+  cards: Card[];
+  setCards: SetCards;
+  decide: (id: string, verdict: Verdict) => void;
+}) {
   const working = cards.filter((c) => c.stage === "fazendo");
   return (
     <div className="bt-vez">
@@ -771,14 +973,7 @@ function SuaVez({ cards, setCards }: { cards: Card[]; setCards: SetCards }) {
           ))}
         </ul>
       </Panel>
-      <FocusHand
-        cards={cards}
-        onDecide={(id, stage) =>
-          setCards((cs) => cs.map((c) => (c.id === id ? { ...c, stage } : c)))
-        }
-        onReset={() => setCards(CARDS)}
-        bench
-      />
+      <FocusHand cards={cards} onDecide={decide} onReset={() => setCards(CARDS)} bench />
     </div>
   );
 }
@@ -788,9 +983,11 @@ function SuaVez({ cards, setCards }: { cards: Card[]; setCards: SetCards }) {
 function Leque({
   cards,
   onDecide,
+  onChange,
 }: {
   cards: Card[];
-  onDecide: (id: string, stage: Stage) => void;
+  onDecide: (id: string, verdict: Verdict) => void;
+  onChange: (card: Card) => void;
 }) {
   const [active, setActive] = useState(Math.min(2, cards.length - 1));
   // A aba da bancada vale para o deck: quem está nos artefatos de um card segue neles no próximo.
@@ -807,6 +1004,7 @@ function Leque({
             key={c.id}
             className="bt-leque-panel"
             data-active={on || undefined}
+            data-closed={c.stage === "cancelado" || undefined}
             style={{ "--bt-c": bot.color } as CSSProperties}
           >
             <button
@@ -817,30 +1015,27 @@ function Leque({
             >
               <span className="dd-num">{String(i + 1).padStart(2, "0")}</span>
               <b>{c.title}</b>
-              <BotFace bot={bot} size={28} mood={STAGE_MOOD[c.stage]} />
+              <BotFace bot={bot} size={28} mood={cardMood(c)} />
             </button>
             {on && (
               <div className="bt-leque-body" data-side={side}>
                 <div className="bt-leque-text">
                   <div className="bt-leque-top">
-                    <Status tone={STAGE_TONE[c.stage]}>{stageLabel(c.stage)}</Status>
+                    <Status tone={cardTone(c)}>{cardLabel(c)}</Status>
                     <FlipButton to="chat" text="Conversar" onClick={() => setSide("bench")} />
                   </div>
                   <h3>{c.title}</h3>
                   <div className="bt-big-bot">
-                    <BotFace bot={bot} size={40} mood={STAGE_MOOD[c.stage]} live />
+                    <BotFace bot={bot} size={40} mood={cardMood(c)} live />
                     <span>
                       <b>{bot.name}</b>
                       <small>{bot.role}</small>
                     </span>
                   </div>
+                  <CardMarks card={c} />
                   <p className="dd-muted">{c.summary}</p>
                   <AskBox card={c}>
-                    <AskActions
-                      card={c}
-                      onApprove={() => onDecide(c.id, "pronto")}
-                      onReturn={() => onDecide(c.id, "fazendo")}
-                    />
+                    <AskActions card={c} onDecide={(verdict) => onDecide(c.id, verdict)} />
                   </AskBox>
                   <div className="bt-big-foot dd-num">
                     <span>{c.when}</span>
@@ -855,7 +1050,7 @@ function Leque({
                     <b>{c.title}</b>
                     <FlipButton to="front" text="Card" onClick={() => setSide("card")} />
                   </div>
-                  <Bench key={c.id} card={c} chat tab={tab} onTab={setTab} />
+                  <Bench key={c.id} card={c} chat tab={tab} onTab={setTab} onChange={onChange} />
                 </div>
               </div>
             )}
@@ -937,13 +1132,7 @@ function Vida() {
             <header>
               <span className="dd-num">{String(i + 1).padStart(2, "0")}</span>
               <b>{l.stage}</b>
-              {bot ? (
-                <BotFace bot={bot} size={24} />
-              ) : (
-                <span className="bt-who" style={{ width: 24, height: 24 }}>
-                  Vc
-                </span>
-              )}
+              {bot ? <BotFace bot={bot} size={24} /> : <PersonFace who={ME} size={24} />}
               <span>{bot ? bot.name : "Você"}</span>
               <time className="dd-num">{l.when}</time>
             </header>
@@ -971,7 +1160,8 @@ function Vida() {
 
 function DeckAberto({
   cards: allCards,
-  setCards,
+  decide,
+  change,
   deckId,
   setDeckId,
   goDecks,
@@ -979,7 +1169,8 @@ function DeckAberto({
   seeOnTable,
 }: {
   cards: Card[];
-  setCards: SetCards;
+  decide: (id: string, verdict: Verdict) => void;
+  change: (card: Card) => void;
   deckId: string;
   setDeckId: (id: string) => void;
   goDecks: () => void;
@@ -989,8 +1180,13 @@ function DeckAberto({
   const deck = deckOf(deckId) ?? DECKS[0]!;
   // Um deck guardado tem os cards dele fora da mesa.
   const kept = SHELVED.find((s) => s.deck.id === deck.id);
-  const cards = kept ? kept.cards : allCards.filter((c) => c.deck === deck.id);
-  const count = (id: string) => allCards.filter((c) => c.deck === id).length;
+  // O cancelado continua no deck, por último e esmaecido; não entra na conta dos prontos.
+  const mine = allCards.filter((c) => c.deck === deck.id);
+  const alive = mine.filter((c) => c.stage !== "cancelado");
+  const closed = mine.length - alive.length;
+  const cards = kept ? kept.cards : [...alive, ...mine.filter((c) => c.stage === "cancelado")];
+  const count = (id: string) =>
+    allCards.filter((c) => c.deck === id && c.stage !== "cancelado").length;
   return (
     <>
       <Sec
@@ -1019,7 +1215,8 @@ function DeckAberto({
           <span className="dd-muted dd-num">
             {kept
               ? `Guardado em ${kept.closed}`
-              : `${cards.filter((c) => c.stage === "pronto").length} de ${cards.length} prontos`}
+              : `${alive.filter((c) => c.stage === "pronto").length} de ${alive.length} prontos` +
+                (closed > 0 ? ` · ${closed} ${closed === 1 ? "cancelado" : "cancelados"}` : "")}
           </span>
           {!kept && (
             <Button
@@ -1034,13 +1231,7 @@ function DeckAberto({
           )}
         </div>
         {cards.length > 0 ? (
-          <Leque
-            key={deck.id}
-            cards={cards}
-            onDecide={(id, stage) =>
-              setCards((cs) => cs.map((c) => (c.id === id ? { ...c, stage } : c)))
-            }
-          />
+          <Leque key={deck.id} cards={cards} onDecide={decide} onChange={change} />
         ) : (
           <Panel className="bt-vez-empty">
             <EmptyState
