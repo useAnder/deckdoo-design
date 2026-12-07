@@ -4741,3 +4741,81 @@ button.bt-mark:focus-visible {
     padding-left: 0;
   }
 }
+
+/* ——————————————————————————— O teto de voltas estourado ——————————————————————————— */
+
+/* O que a última devolução pediu: dentro da caixa do parado, como uma fala citada. */
+.bt-ask-asked {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 12px;
+  border-left: 2px solid color-mix(in srgb, var(--dd-danger) 55%, transparent);
+  border-radius: 0 var(--dd-r-item) var(--dd-r-item) 0;
+  background: color-mix(in srgb, var(--dd-surface) 70%, transparent);
+}
+
+.bt-ask-asked > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dd-ink-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.bt-ask-asked p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+.bt-ask-hint {
+  margin: 0;
+  color: var(--dd-ink-muted);
+  font-size: 12px;
+  text-align: right;
+}
+
+/* A confirmação do "Seguir assim": passa por cima de uma conferência, então pede um segundo sim. */
+.bt-ask-sure {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--dd-r-item);
+  background: color-mix(in srgb, var(--dd-attention) 16%, var(--dd-surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dd-attention) 45%, transparent);
+}
+
+.bt-ask-sure p {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+.bt-ask-sure p svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.bt-vez-actions[data-sure] .bt-ask-sure {
+  width: min(460px, 100%);
+  text-align: left;
+}
+
+/* A volta além do teto só acontece à mão: aparece, em tom de atenção, e não trava. */
+.bt-mark[data-past] {
+  background: color-mix(in srgb, var(--dd-attention) 18%, transparent);
+  box-shadow: none;
+  color: var(--dd-ink);
+}
+
+/* O card que seguiu sem uma conferência leva a marca disso. */
+.bt-mark[data-waived] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dd-attention) 60%, transparent);
+  color: var(--dd-ink);
+}

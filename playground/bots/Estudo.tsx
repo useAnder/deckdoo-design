@@ -496,6 +496,18 @@ function Turma({
 
 /* ——————————————————————————— 2. card e deck ——————————————————————————— */
 
+/** O card parado por voltas e o que cada saída faz dele; por último, a volta à mão além do teto. */
+const STUCK = CARDS.find((c) => c.id === "c21")!;
+const LAPS: [string, Card][] = [
+  ["Parado por voltas", STUCK],
+  ["Continuar: mais uma volta", decideCard(STUCK, "continue")],
+  ["Seguir assim", decideCard(STUCK, "override")],
+  [
+    "Volta à mão, além do teto",
+    { ...STUCK, stage: "fila", halt: undefined, laps: 4, summary: "Você devolveu para o Texto." },
+  ],
+];
+
 function CardEDeck({ openDeck }: { openDeck: (id: string) => void }) {
   const [flipped, setFlipped] = useState(false);
   const sample = CARDS.find((c) => c.id === "c03")!;
@@ -568,6 +580,20 @@ function CardEDeck({ openDeck }: { openDeck: (id: string) => void }) {
             <div key={id}>
               <span className="dd-eyebrow">{label}</span>
               <BoardCard card={CARDS.find((c) => c.id === id)!} />
+            </div>
+          ))}
+        </div>
+      </Sec>
+
+      <Sec
+        title="O teto de voltas"
+        note="A revisão devolveu o card pela terceira vez: ele para e espera o dono, com o motivo e o que a última devolução pediu. As saídas são três. Continuar libera mais uma volta. Seguir assim passa por cima da conferência, pede confirmação e fica marcado no card. Cancelar tira da mesa. A volta feita à mão conta e aparece, mas não trava, nem além do teto."
+      >
+        <div className="bt-four">
+          {LAPS.map(([label, card]) => (
+            <div key={label}>
+              <span className="dd-eyebrow">{label}</span>
+              <BoardCard card={card} />
             </div>
           ))}
         </div>

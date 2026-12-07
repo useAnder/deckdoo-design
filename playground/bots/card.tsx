@@ -25,6 +25,7 @@ import {
   PauseCircle,
   Repeat,
   ShieldCheck,
+  ShieldSlash,
   ShieldWarning,
   Table,
   Wrench,
@@ -44,10 +45,12 @@ import {
   isHalted,
   isMine,
   isPerson,
+  lapCapOf,
   nameIn,
   personOf,
   stepAt,
   stepLabel,
+  stepOf,
   turnOf,
   type Artifact,
   type Card,
@@ -177,10 +180,11 @@ export function Trail({ items, size }: { items: TrailItem[]; size?: number }) {
 }
 
 /**
- * As marcas do card: a etapa do board ("Arte · 4 de 7"), as voltas, o lembrete que o faz dormir
- * ("volta qui 18h") e a rotina. No board simples a etapa é o estado, e a marca dela não aparece;
- * na mesa por etapa quem diz a etapa é a coluna (`hideStep`). Com `onBoard`, a marca da etapa
- * abre o board dela.
+ * As marcas do card: a etapa do board ("Arte · 4 de 7"), as voltas, a conferência por cima da qual
+ * ele passou ("seguiu sem Revisão de marca"), o lembrete que o faz dormir ("volta qui 18h") e a
+ * rotina. No board simples a etapa é o estado, e a marca dela não aparece; na mesa por etapa quem
+ * diz a etapa é a coluna (`hideStep`). Com `onBoard`, a marca da etapa abre o board dela. A volta
+ * além do teto ("volta 4 de 3") só acontece à mão: aparece em outro tom e não trava o card.
  */
 export function CardMarks({
   card,
@@ -198,9 +202,11 @@ export function CardMarks({
   const wake = open ? card.wakes?.[0] : undefined;
   const board = boardOf(card);
   const step = !hideStep && !board.simple && card.stage !== "cancelado" ? stepLabel(card) : "";
-  const cap = board.steps.find((s) => s.gate?.laps)?.gate?.laps;
+  const cap = lapCapOf(card);
   const laps = open && card.laps ? `volta ${card.laps}${cap ? ` de ${cap}` : ""}` : "";
-  if (!wake && !card.repeat && !step && !laps && !lead) return null;
+  const past = !!cap && (card.laps ?? 0) > cap;
+  const waived = card.stage !== "cancelado" ? card.waived : undefined;
+  if (!wake && !card.repeat && !step && !laps && !lead && !waived) return null;
   return (
     <span className="bt-marks">
       {lead}
@@ -221,8 +227,25 @@ export function CardMarks({
           </span>
         ))}
       {laps && (
-        <span className="bt-mark" title="Quantas vezes o card voltou para uma etapa anterior">
+        <span
+          className="bt-mark"
+          data-past={past || undefined}
+          title={
+            past
+              ? "Além do teto: quem devolveu foi uma pessoa, e a decisão dela não trava o card"
+              : "Quantas vezes o card voltou para uma etapa anterior"
+          }
+        >
           <ArrowUUpLeft size={12} /> {laps}
+        </span>
+      )}
+      {waived && (
+        <span
+          className="bt-mark"
+          data-waived
+          title={`${personOf(waived.by).name} liberou, ${waived.when}: o card seguiu sem essa conferência`}
+        >
+          <ShieldSlash size={12} /> seguiu sem {waived.step}
         </span>
       )}
       {wake && (
@@ -763,6 +786,15 @@ export function AskBox({ card, children }: { card: Card; children?: ReactNode })
               </div>
             ))}
           </dl>
+        )}
+        {card.halt.asked && (
+          <div className="bt-ask-asked">
+            <span>
+              <BotFace bot={botOf(card.halt.asked.who)} size={18} />A última devolução, de{" "}
+              {botOf(card.halt.asked.who).name}, pediu
+            </span>
+            <p>{card.halt.asked.text}</p>
+          </div>
         )}
         {children}
       </div>
@@ -1329,9 +1361,99 @@ export function Bench({
 
 /* ——————————————————————————— o card aberto ——————————————————————————— */
 
+/** A etapa cuja conferência devolveu o card parado por voltas, e a etapa para onde ele segue. */
+function overrideOf(card: Card) {
+  const steps = boardOf(card).steps;
+  const gate = steps.find((s) => s.id === card.halt?.asked?.step) ?? stepOf(card);
+  return { gate, next: steps[steps.indexOf(gate) + 1] ?? steps[steps.length - 1]! };
+}
+
+/**
+ * A confirmação do "Seguir assim". Ele passa por cima de uma conferência, então não é um clique
+ * só: diz o que vai ser pulado, para onde o card vai e que fica gravado quem liberou. O botão é
+ * escuro, sem o acento, que fica para o "Continuar".
+ */
+export function OverrideConfirm({
+  card,
+  onBack,
+  onConfirm,
+  size = "xs",
+}: {
+  card: Card;
+  onBack: () => void;
+  onConfirm: () => void;
+  size?: "xs" | "sm";
+}) {
+  const { gate, next } = overrideOf(card);
+  return (
+    <div className="bt-ask-sure" role="group" aria-label="Confirmar seguir assim">
+      <p>
+        <ShieldSlash size={16} />
+        <span>
+          O card vai para <b>{next.name}</b> sem a conferência de <b>{gate.name}</b>. Fica gravado
+          que você liberou.
+        </span>
+      </p>
+      <div className="bt-ask-actions">
+        <Button variant="subtle" color="gray" size={size} onClick={onBack}>
+          Voltar
+        </Button>
+        <Button
+          color="inverse"
+          size={size}
+          leftSection={<ShieldSlash size={14} />}
+          onClick={onConfirm}
+        >
+          Seguir sem a conferência
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * As três saídas do card parado por voltas, no lugar do verbo da pergunta: Cancelar, Seguir assim
+ * (que pede confirmação) e Continuar, que libera mais uma volta e é a ação principal.
+ */
+function LapExits({ card, onDecide }: { card: Card; onDecide: (verdict: Verdict) => void }) {
+  const [sure, setSure] = useState(false);
+  if (sure)
+    return (
+      <OverrideConfirm
+        card={card}
+        onBack={() => setSure(false)}
+        onConfirm={() => onDecide("override")}
+      />
+    );
+  return (
+    <>
+      <div className="bt-ask-actions">
+        <Button variant="subtle" color="gray" size="xs" onClick={() => onDecide("cancel")}>
+          Cancelar
+        </Button>
+        <Button
+          variant="default"
+          size="xs"
+          leftSection={<ShieldSlash size={14} />}
+          onClick={() => setSure(true)}
+        >
+          Seguir assim
+        </Button>
+        <Button size="xs" onClick={() => onDecide("continue")}>
+          {card.halt?.action ?? "Continuar"}
+        </Button>
+      </div>
+      <p className="bt-ask-hint">
+        Continuar libera mais uma volta. Seguir assim passa por cima da conferência.
+      </p>
+    </>
+  );
+}
+
 /**
  * Os botões de quem decide. Na pergunta: Devolver e o verbo dela. No parado: Cancelar, Devolver
- * e Continuar. No cancelado: Reabrir. O card que espera outra pessoa não tem botão: só o nome dela.
+ * e Continuar. No parado por voltas: Cancelar, Seguir assim e Continuar. No cancelado: Reabrir. O
+ * card que espera outra pessoa não tem botão: só o nome dela.
  */
 export function AskActions({
   card,
@@ -1355,6 +1477,7 @@ export function AskActions({
         Só {nameIn(turnOf(card))} responde. Você pode conversar no card enquanto isso.
       </p>
     );
+  if (card.halt?.kind === "voltas") return <LapExits card={card} onDecide={onDecide} />;
   return (
     <div className="bt-ask-actions">
       {card.halt && (

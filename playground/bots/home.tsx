@@ -6,9 +6,10 @@ import {
   ArrowUUpLeft,
   ChatCircleDots,
   Plus,
+  ShieldSlash,
 } from "@phosphor-icons/react";
 import { Count, EmptyState, Panel, SceneAllClear } from "@deckdoo/design";
-import { Bench, BigCard, OpenCard } from "./card.js";
+import { Bench, BigCard, OpenCard, OverrideConfirm } from "./card.js";
 import {
   BOTS,
   CARDS,
@@ -37,7 +38,8 @@ import { DeckFan } from "./shelf.js";
  * Seta para a direita aprova, para a esquerda devolve, espaço vira para a conversa. Com `bench`,
  * a bancada do card fica ao lado. Na mão só entra o que espera **você**: o card que espera outra
  * pessoa da equipe fica na mesa, com o nome dela. O card parado (teto, falha) também vem para a
- * mão, com Continuar no lugar do verbo e o Cancelar.
+ * mão, com Continuar no lugar do verbo e o Cancelar. No parado por voltas as saídas são três:
+ * Cancelar, Seguir assim (que pede confirmação, e não tem atalho de teclado) e Continuar.
  */
 export function FocusHand({
   cards,
@@ -58,12 +60,16 @@ export function FocusHand({
   const [pick, setPick] = useState<string | null>(null);
   const [flipped, setFlipped] = useState(false);
   const [leave, setLeave] = useState<"left" | "right" | undefined>();
+  // O card em que você pediu para seguir assim: a confirmação aparece no lugar dos botões.
+  const [sureId, setSureId] = useState<string | null>(null);
   const hand = cards.filter((c) => c.stage === "vez" && isMine(c));
   const current = hand.find((c) => c.id === pick) ?? hand[0];
   const working = cards.filter((c) => c.stage === "fazendo").length;
 
   const decide = (dir: "left" | "right", verdict?: Verdict) => {
     if (!current || leave) return;
+    // No parado por voltas não tem Devolver: a seta para a esquerda não decide nada.
+    if (dir === "left" && !verdict && current.halt?.kind === "voltas") return;
     setLeave(dir);
     window.setTimeout(() => {
       onDecide(
@@ -73,6 +79,7 @@ export function FocusHand({
       setLeave(undefined);
       setFlipped(false);
       setPick(null);
+      setSureId(null);
     }, 260);
   };
 
@@ -81,6 +88,11 @@ export function FocusHand({
       const t = e.target as HTMLElement | null;
       if (t && /input|textarea|select|button/i.test(t.tagName)) return;
       if (document.querySelector(".bt-open")) return;
+      // Com a confirmação do "Seguir assim" na tela, as setas não decidem: Esc volta.
+      if (sureId && sureId === current?.id) {
+        if (e.key === "Escape") setSureId(null);
+        return;
+      }
       if (e.key === "ArrowRight") decide("right");
       else if (e.key === "ArrowLeft") decide("left");
       else if (e.key === " ") {
@@ -110,6 +122,8 @@ export function FocusHand({
     );
 
   const mid = (hand.length - 1) / 2;
+  const laps = current.halt?.kind === "voltas";
+  const sure = laps && sureId === current.id;
   const stage = (
     <div className="bt-vez-stage">
       {count && (
@@ -129,32 +143,55 @@ export function FocusHand({
           leave={leave}
         />
       </div>
-      <div className="bt-vez-actions">
-        {current.halt && (
+      <div className="bt-vez-actions" data-sure={sure || undefined}>
+        {sure && (
+          <OverrideConfirm
+            card={current}
+            size="sm"
+            onBack={() => setSureId(null)}
+            onConfirm={() => decide("right", "override")}
+          />
+        )}
+        {!sure && current.halt && (
           <Button variant="subtle" color="gray" onClick={() => decide("left", "cancel")}>
             Cancelar
           </Button>
         )}
-        <Button
-          variant="default"
-          leftSection={<ArrowBendUpLeft size={16} />}
-          rightSection={<Kbd size="xs">←</Kbd>}
-          onClick={() => decide("left")}
-        >
-          Devolver
-        </Button>
-        <Button
-          variant="subtle"
-          color="gray"
-          leftSection={flipped ? <ArrowUUpLeft size={16} /> : <ChatCircleDots size={16} />}
-          rightSection={<Kbd size="xs">espaço</Kbd>}
-          onClick={() => setFlipped(!flipped)}
-        >
-          {flipped ? "Voltar ao card" : "Conversar"}
-        </Button>
-        <Button rightSection={<ArrowRight size={16} />} onClick={() => decide("right")}>
-          {current.halt?.action ?? current.ask?.action ?? "Aprovar"}
-        </Button>
+        {!sure &&
+          (laps ? (
+            <Button
+              variant="default"
+              leftSection={<ShieldSlash size={16} />}
+              onClick={() => setSureId(current.id)}
+            >
+              Seguir assim
+            </Button>
+          ) : (
+            <Button
+              variant="default"
+              leftSection={<ArrowBendUpLeft size={16} />}
+              rightSection={<Kbd size="xs">←</Kbd>}
+              onClick={() => decide("left")}
+            >
+              Devolver
+            </Button>
+          ))}
+        {!sure && (
+          <>
+            <Button
+              variant="subtle"
+              color="gray"
+              leftSection={flipped ? <ArrowUUpLeft size={16} /> : <ChatCircleDots size={16} />}
+              rightSection={<Kbd size="xs">espaço</Kbd>}
+              onClick={() => setFlipped(!flipped)}
+            >
+              {flipped ? "Voltar ao card" : "Conversar"}
+            </Button>
+            <Button rightSection={<ArrowRight size={16} />} onClick={() => decide("right")}>
+              {current.halt?.action ?? current.ask?.action ?? "Aprovar"}
+            </Button>
+          </>
+        )}
       </div>
       {!menu && hand.length > 1 && (
         <div className="bt-hand" role="listbox" aria-label="A sua mão">

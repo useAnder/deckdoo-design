@@ -359,15 +359,23 @@ export interface Ask {
   to?: string;
 }
 
-/** O card parado: bateu num teto (passos, tempo, crédito) ou falhou. Espera uma pessoa. */
+/**
+ * O card parado: bateu num teto (passos, tempo, crédito), falhou ou estourou o teto de voltas (dois
+ * bots devolvendo o card um ao outro). Espera uma pessoa.
+ */
 export interface Halt {
-  kind: "teto" | "falha";
+  kind: "teto" | "falha" | "voltas";
   /** O motivo, numa linha: "Parou no teto de 60 créditos". */
   reason: string;
   detail?: { label: string; value: string }[];
   /** O verbo de continuar: "Continuar", "Tentar de novo". */
   action: string;
   to?: string;
+  /**
+   * Parado por voltas: o que a última devolução pediu, quem devolveu e a etapa cuja conferência
+   * devolveu (é por cima dela que o "Seguir assim" passa).
+   */
+  asked?: { who: string; text: string; step: string };
 }
 
 /** A hora marcada: o lembrete que o bot (ou uma pessoa) pôs no card para voltar a ele. */
@@ -413,6 +421,10 @@ export interface Card {
   missing?: string[];
   /** As voltas: quantas vezes o card voltou para uma etapa anterior. */
   laps?: number;
+  /** O teto de voltas deste card, depois que uma pessoa liberou mais uma ("Continuar"). */
+  lapCap?: number;
+  /** Seguiu assim: a conferência por cima da qual o card passou, e quem liberou. */
+  waived?: { step: string; by: string; when: string };
   /** A conferência devolveu o card: o motivo fica à vista até ele andar de novo. */
   bounce?: string;
 }
@@ -922,12 +934,25 @@ export const CARDS: Card[] = [
     id: "c21",
     title: "Stories da pré-venda",
     bot: "pena",
-    stage: "fila",
+    stage: "vez",
     board: "conteudo",
     step: "texto",
-    summary: "Quatro telas escritas. A revisão devolveu a tela 2.",
-    laps: 2,
-    bounce: "A revisão devolveu: a tela 2 promete prazo de entrega",
+    summary: "Quatro telas escritas. A revisão devolveu a tela 2 pela terceira vez.",
+    laps: 3,
+    halt: {
+      kind: "voltas",
+      reason: "3 voltas de 3 entre Texto e Revisão de marca",
+      detail: [
+        { label: "Voltas", value: "3 de 3, todas pela tela 2" },
+        { label: "Gasto", value: "31 créditos" },
+      ],
+      action: "Continuar",
+      asked: {
+        who: "selo",
+        text: "Tirar o prazo de entrega da tela 2: a regra da cliente não deixa prometer prazo.",
+        step: "revisao",
+      },
+    },
     artifacts: [{ kind: "doc", name: "stories.md", meta: "4 telas" }],
     trail: [
       { who: "voce", text: "Quatro stories para a pré-venda de dezembro.", when: "ter 9h05" },
@@ -950,9 +975,21 @@ export const CARDS: Card[] = [
         when: "ter 10h31",
         kind: "gate",
       },
+      { who: "pena", text: "Reescrevi a tela 2: “chega em até 3 dias úteis”.", when: "ter 10h52" },
+      {
+        who: "selo",
+        text: "Ainda promete prazo. Devolvi de novo.",
+        when: "ter 11h04",
+      },
+      {
+        who: "gate",
+        text: "3 voltas de 3 entre Texto e Revisão de marca. O card parou e espera você.",
+        when: "ter 11h04",
+        kind: "gate",
+      },
     ],
-    when: "há 40 min",
-    cost: "22 créditos",
+    when: "há 10 min",
+    cost: "31 créditos",
   },
   {
     id: "c22",
@@ -1048,6 +1085,10 @@ export function stepLabel(c: Card): string {
   return `${stepOf(c).name} · ${at} de ${total}`;
 }
 
+/** O teto de voltas do card: o que uma pessoa liberou para ele ou, sem isso, o do board. */
+export const lapCapOf = (c: Card): number | undefined =>
+  c.lapCap ?? boardOf(c).steps.find((s) => s.gate?.laps)?.gate?.laps;
+
 /** O que falta para o card sair da etapa. Sem nada, a conferência passa. */
 export function gateFail(c: Card, step: Step): string | undefined {
   const gate = step.gate;
@@ -1062,7 +1103,9 @@ export function gateFail(c: Card, step: Step): string | undefined {
 /**
  * Mover o card à mão para outra coluna do board dele. Para a frente, a conferência da etapa de
  * onde ele sai roda como rodaria com o bot: sem o que ela pede, o card volta (`ok: false`) e o
- * motivo fica nele. Para trás é devolver: conta uma volta. As duas coisas ficam na conversa.
+ * motivo fica nele. Para trás é devolver: conta uma volta e aparece, mas não é barrada, nem no
+ * teto (é decisão de uma pessoa; o teto para dois bots devolvendo o card um ao outro). As duas
+ * coisas ficam na conversa.
  */
 export function moveCard(c: Card, to: string, by: string = ME): { card: Card; ok: boolean } {
   const board = boardOf(c);
@@ -1102,6 +1145,11 @@ export function moveCard(c: Card, to: string, by: string = ME): { card: Card; ok
             : "fila";
   const trail = [...c.trail, says(`${forward ? "moveu" : "devolveu"} para ${target.name}`)];
   if (forward && from.gate) trail.push(checks(`Conferência de ${from.name}: passou.`));
+  // A volta à mão conta e aparece, mas não trava, nem além do teto: quem decidiu foi uma pessoa.
+  const cap = lapCapOf(c);
+  const laps = forward ? c.laps : (c.laps ?? 0) + 1;
+  if (!forward && cap && laps! > cap)
+    trail.push(checks(`Volta ${laps} de ${cap}. Foi à mão, então o card não para.`));
   return {
     ok: true,
     card: {
@@ -1115,13 +1163,18 @@ export function moveCard(c: Card, to: string, by: string = ME): { card: Card; ok
         : undefined,
       halt: undefined,
       bounce: undefined,
-      laps: forward ? c.laps : (c.laps ?? 0) + 1,
+      laps,
       trail,
     },
   };
 }
 
-export type Verdict = "approve" | "return" | "continue" | "cancel" | "reopen";
+/**
+ * O que uma pessoa decide sobre o card. No parado por voltas as saídas são três: `continue`
+ * (libera mais uma volta), `override` ("Seguir assim": avança sem a conferência que devolveu) e
+ * `cancel`.
+ */
+export type Verdict = "approve" | "return" | "continue" | "override" | "cancel" | "reopen";
 
 const PAST: Record<string, string> = {
   Aprovar: "aprovou",
@@ -1146,6 +1199,14 @@ export function decideCard(c: Card, verdict: Verdict, by: string = ME): Card {
     case "return":
       return { ...base, stage: "fazendo", halt: undefined, trail: [...c.trail, line("devolveu")] };
     case "continue":
+      if (c.halt?.kind === "voltas")
+        return {
+          ...base,
+          stage: "fazendo",
+          halt: undefined,
+          lapCap: Math.max(lapCapOf(c) ?? 0, c.laps ?? 0) + 1,
+          trail: [...c.trail, line("liberou mais uma volta")],
+        };
       return {
         ...base,
         stage: "fazendo",
@@ -1155,6 +1216,34 @@ export function decideCard(c: Card, verdict: Verdict, by: string = ME): Card {
           line(c.halt?.kind === "teto" ? "liberou mais crédito" : "mandou tentar de novo"),
         ],
       };
+    case "override": {
+      // Seguir assim: o card vai para a etapa depois da conferência que devolveu, sem passar por
+      // ela, e fica gravado quem liberou.
+      const steps = boardOf(c).steps;
+      const gate = steps.find((s) => s.id === c.halt?.asked?.step) ?? stepOf(c);
+      const next = steps[steps.indexOf(gate) + 1] ?? steps[steps.length - 1]!;
+      const person = next.who && isPerson(next.who) ? next.who : undefined;
+      return {
+        ...base,
+        stage: next.end === "out" ? "pronto" : person ? "vez" : "fila",
+        step: next.id,
+        bot: next.who && next.who !== CARD_BOT && !person ? next.who : c.bot,
+        ask: person ? { text: `${next.name}: pode seguir?`, action: "Aprovar", to: person } : c.ask,
+        halt: undefined,
+        bounce: undefined,
+        waived: { step: gate.name, by, when: "agora" },
+        trail: [
+          ...c.trail,
+          line("seguiu assim"),
+          {
+            who: "gate",
+            text: `O card foi para ${next.name} sem a conferência de ${gate.name}.`,
+            when: "agora",
+            kind: "gate",
+          },
+        ],
+      };
+    }
     case "cancel":
       return {
         ...base,
