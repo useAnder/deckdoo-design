@@ -114,7 +114,7 @@ export function DeckFan({
           >
             <BotFace bot={botOf(c.bot)} size={24} mood={cardMood(c)} />
             <b>{c.title}</b>
-            <StepDots steps={c.steps} />
+            <StepDots card={c} />
           </span>
         ))}
       </span>

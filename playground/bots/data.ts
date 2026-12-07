@@ -154,6 +154,160 @@ export const DECKS: Deck[] = [
 export const deckOf = (id?: string): Deck | undefined =>
   DECKS.find((d) => d.id === id) ?? SHELVED.find((s) => s.deck.id === id)?.deck;
 
+/* ——— Os boards: as colunas são etapas; o estado fica no card ——— */
+
+/** Quem faz a etapa sem bot fixo: o bot do card (o que o DuDoo escolheu, ou a pessoa). */
+export const CARD_BOT = "card";
+
+/** A conferência na saída da etapa, em código: sem isso o card não passa para a próxima. */
+export interface Gate {
+  /** O artefato que precisa existir ("a planilha de termos"). Vazio: qualquer artefato. */
+  artifact?: string;
+  /** Os campos que o card precisa ter preenchidos. */
+  fields?: string[];
+  /** O teto de voltas: quantas vezes o card pode voltar para a etapa antes de parar para uma pessoa. */
+  laps?: number;
+}
+
+export interface Step {
+  id: string;
+  name: string;
+  /** As pontas de todo board: a entrada (o pedido) e a saída (o pronto). Ninguém trabalha nelas. */
+  end?: "in" | "out";
+  /** Quem faz: um bot, uma pessoa ou `CARD_BOT`. */
+  who?: string;
+  skills?: string[];
+  /** Para e pergunta: a etapa termina numa pergunta para uma pessoa. Sem isso, segue sozinha. */
+  asks?: boolean;
+  gate?: Gate;
+}
+
+/**
+ * O board: o caminho de um tipo de trabalho. Cada coluna é uma etapa, com quem faz, as skills, o
+ * modo e a conferência na saída. O estado do card (na fila, fazendo, sua vez, pronto) é outro
+ * campo: a mesa mostra as colunas por um ou por outro.
+ */
+export interface Board {
+  id: string;
+  name: string;
+  note: string;
+  steps: Step[];
+  /** O board simples: as etapas são os estados (pedido, fazendo, pronto). É o do card avulso. */
+  simple?: boolean;
+}
+
+export const BOARDS: Board[] = [
+  {
+    id: "geral",
+    name: "Geral",
+    note: "O caminho de qualquer card: entra, um bot faz, sai. É onde cai o card dado sem board.",
+    simple: true,
+    steps: [
+      { id: "pedido", name: "Pedido", end: "in" },
+      { id: "fazendo", name: "Fazendo", who: CARD_BOT },
+      { id: "pronto", name: "Pronto", end: "out" },
+    ],
+  },
+  {
+    id: "conteudo",
+    name: "Conteúdo",
+    note: "Do pedido à publicação: cada peça passa pela pesquisa, pelo texto, pela arte e pela marca.",
+    steps: [
+      { id: "pedido", name: "Pedido", end: "in", gate: { fields: ["Prazo", "Canal"] } },
+      {
+        id: "pesquisa",
+        name: "Pesquisa",
+        who: "lupa",
+        skills: ["pesquisa-de-termos"],
+        gate: { artifact: "a planilha de termos" },
+      },
+      {
+        id: "texto",
+        name: "Texto",
+        who: "pena",
+        skills: ["post-de-blog", "tom-de-voz"],
+        gate: { artifact: "o texto", fields: ["Título"] },
+      },
+      {
+        id: "arte",
+        name: "Arte",
+        who: "reel",
+        skills: ["carrossel"],
+        gate: { artifact: "a arte" },
+      },
+      {
+        id: "revisao",
+        name: "Revisão de marca",
+        who: "selo",
+        skills: ["revisao-de-marca"],
+        gate: { laps: 3 },
+      },
+      {
+        id: "publicacao",
+        name: "Publicação",
+        who: "reel",
+        asks: true,
+        gate: { fields: ["Data", "Canal"] },
+      },
+      { id: "pronto", name: "Pronto", end: "out" },
+    ],
+  },
+  {
+    id: "campanhas",
+    name: "Campanhas",
+    note: "Mídia paga: o plano é do Lance, e gastar passa por uma pessoa.",
+    steps: [
+      { id: "pedido", name: "Pedido", end: "in", gate: { fields: ["Verba", "Público"] } },
+      {
+        id: "plano",
+        name: "Plano",
+        who: "lance",
+        skills: ["campanha-meta"],
+        gate: { artifact: "o plano de mídia" },
+      },
+      { id: "aprovacao", name: "Aprovação", who: "caio", asks: true },
+      { id: "no-ar", name: "No ar", who: "lance", gate: { laps: 2 } },
+      { id: "pronto", name: "Pronto", end: "out" },
+    ],
+  },
+];
+
+/**
+ * No estudo, o board criado ou editado na tela de montar entra na lista de todos. Quem chama
+ * precisa redesenhar a tela (o `Estudo` faz isso).
+ */
+export function saveBoard(board: Board): Board {
+  const at = BOARDS.findIndex((b) => b.id === board.id);
+  if (at >= 0) BOARDS[at] = board;
+  else BOARDS.push(board);
+  return board;
+}
+
+/** Quem faz a etapa, em palavras: o bot, a pessoa, "O bot do card" ou nada (as pontas). */
+export function stepDoer(step: Step): string | undefined {
+  if (!step.who) return undefined;
+  if (step.who === CARD_BOT) return "O bot do card";
+  return isPerson(step.who) ? personOf(step.who).name : botOf(step.who).name;
+}
+
+/** O modo da etapa, em palavras. */
+export function stepMode(step: Step): string {
+  if (step.end === "in") return "Entra aqui";
+  if (step.end === "out") return "Entregue";
+  if (step.who && isPerson(step.who)) return "Espera a pessoa";
+  return step.asks ? "Para e pergunta" : "Segue sozinha";
+}
+
+/** A conferência da etapa, em uma linha: o que o card precisa ter para sair dela. */
+export function gateText(gate?: Gate): string | undefined {
+  if (!gate) return undefined;
+  const parts: string[] = [];
+  if (gate.artifact !== undefined) parts.push(`${gate.artifact || "o artefato"} existe`);
+  if (gate.fields?.length) parts.push(`${gate.fields.join(", ").toLowerCase()} no card`);
+  if (gate.laps) parts.push(`até ${gate.laps} voltas`);
+  return parts.length > 0 ? `Na saída: ${parts.join("; ")}` : undefined;
+}
+
 export interface Artifact {
   kind: "carrossel" | "doc" | "planilha" | "link";
   name: string;
@@ -232,7 +386,6 @@ export interface Card {
   stage: Stage;
   summary: string;
   ask?: Ask;
-  steps: [done: number, total: number];
   artifacts: Artifact[];
   trail: TrailItem[];
   when: string;
@@ -252,6 +405,16 @@ export interface Card {
   closed?: { by: string; when: string };
   /** A parte antiga da conversa, já resumida para o modelo. Na tela continua inteira, recolhida. */
   fold?: { text: string; items: TrailItem[] };
+  /** O board do card: o caminho de etapas que ele percorre. Sem isso, o "Geral". */
+  board?: string;
+  /** A etapa em que o card está. No board simples ela sai do estado; o pronto é sempre a última. */
+  step?: string;
+  /** Os campos obrigatórios que o card ainda não tem: a conferência da etapa barra a saída. */
+  missing?: string[];
+  /** As voltas: quantas vezes o card voltou para uma etapa anterior. */
+  laps?: number;
+  /** A conferência devolveu o card: o motivo fica à vista até ele andar de novo. */
+  bounce?: string;
 }
 
 export const CARDS: Card[] = [
@@ -262,7 +425,6 @@ export const CARDS: Card[] = [
     bot: "lupa",
     stage: "pronto",
     summary: "42 termos, 9 com intenção de compra. O melhor: “moda praia plus size”.",
-    steps: [4, 4],
     artifacts: [{ kind: "planilha", name: "termos-verao.xlsx", meta: "42 linhas" }],
     trail: [
       {
@@ -292,8 +454,9 @@ export const CARDS: Card[] = [
     deck: "verao",
     bot: "pena",
     stage: "fazendo",
+    board: "conteudo",
+    step: "texto",
     summary: "Escrevendo a segunda parte, com os 9 termos que a Lupa separou.",
-    steps: [3, 5],
     artifacts: [{ kind: "doc", name: "post-verao.md", meta: "rascunho, 640 palavras" }],
     trail: [
       {
@@ -318,6 +481,8 @@ export const CARDS: Card[] = [
     deck: "verao",
     bot: "reel",
     stage: "vez",
+    board: "conteudo",
+    step: "publicacao",
     summary: "A arte está pronta, com a marca da cliente. Falta o seu sim para agendar.",
     ask: {
       text: "Agendar o carrossel no Instagram?",
@@ -328,7 +493,6 @@ export const CARDS: Card[] = [
         { label: "Legenda", after: "“O verão chegou do seu tamanho…”" },
       ],
     },
-    steps: [4, 5],
     artifacts: [
       { kind: "carrossel", name: "Carrossel Verão", meta: "5 telas · Slides" },
       { kind: "doc", name: "legenda.md", meta: "280 caracteres" },
@@ -377,8 +541,9 @@ export const CARDS: Card[] = [
     bot: "lance",
     owner: "caio",
     stage: "fila",
+    board: "campanhas",
+    step: "plano",
     summary: "Espera o carrossel aprovado para montar os anúncios.",
-    steps: [0, 4],
     artifacts: [],
     trail: [
       {
@@ -398,7 +563,6 @@ export const CARDS: Card[] = [
     bot: "selo",
     stage: "fila",
     summary: "Entra quando a Pena terminar o post.",
-    steps: [0, 2],
     artifacts: [],
     trail: [
       {
@@ -426,7 +590,6 @@ export const CARDS: Card[] = [
         { label: "Assunto", after: "“Chegou o Verão do seu tamanho”" },
       ],
     },
-    steps: [3, 4],
     artifacts: [{ kind: "doc", name: "email-lista.html", meta: "prévia" }],
     trail: [
       { who: "pena", text: "Escrevi o e-mail a partir do post.", when: "seg 11h05" },
@@ -447,8 +610,9 @@ export const CARDS: Card[] = [
     deck: "verao",
     bot: "reel",
     stage: "fazendo",
+    board: "conteudo",
+    step: "arte",
     summary: "Dois roteiros prontos; escrevendo o terceiro, de bastidor.",
-    steps: [2, 3],
     artifacts: [{ kind: "doc", name: "roteiros-reels.md", meta: "2 de 3" }],
     trail: [
       { who: "reel", text: "Roteiro 2 pronto: prova de roupa em 15 segundos.", when: "há 8 min" },
@@ -464,7 +628,6 @@ export const CARDS: Card[] = [
     repeat: "toda sexta, 9h",
     stage: "fazendo",
     summary: "Juntando os números da semana: site, anúncios e Instagram.",
-    steps: [2, 4],
     artifacts: [{ kind: "planilha", name: "semana-49.xlsx", meta: "3 abas" }],
     trail: [{ who: "regua", text: "analytics.report", when: "há 3 min", kind: "tool" }],
     when: "há 3 min",
@@ -478,7 +641,6 @@ export const CARDS: Card[] = [
     repeat: "toda segunda, 8h30",
     stage: "pronto",
     summary: "17 menções na semana, 2 pedem resposta. Nada negativo.",
-    steps: [3, 3],
     artifacts: [{ kind: "doc", name: "mencoes.md", meta: "1 página" }],
     trail: [
       {
@@ -498,7 +660,6 @@ export const CARDS: Card[] = [
     repeat: "toda segunda, 8h",
     stage: "pronto",
     summary: "Seis cards abertos a partir da pauta, cada um com o seu bot.",
-    steps: [2, 2],
     artifacts: [{ kind: "doc", name: "pauta-semana-49.md", meta: "6 itens" }],
     trail: [{ who: "dudoo", text: "Abri 6 cards e dei cada um ao bot certo.", when: "seg 8h05" }],
     when: "seg",
@@ -511,7 +672,6 @@ export const CARDS: Card[] = [
     bot: "dudoo",
     stage: "fazendo",
     summary: "Distribuindo os temas pelas quatro semanas.",
-    steps: [1, 3],
     artifacts: [],
     trail: [{ who: "dudoo", text: "Peguei as datas do varejo de janeiro.", when: "há 30 min" }],
     when: "há 30 min",
@@ -534,7 +694,6 @@ export const CARDS: Card[] = [
       ],
       to: "bia",
     },
-    steps: [2, 3],
     artifacts: [{ kind: "doc", name: "mensagens.md", meta: "3 rascunhos" }],
     trail: [
       { who: "alo", text: "records.list leads parados há 2 dias", when: "há 40 min", kind: "tool" },
@@ -561,7 +720,6 @@ export const CARDS: Card[] = [
     owner: "bia",
     stage: "fazendo",
     summary: "11 de 18 lidos. Sete já têm etapa e dono.",
-    steps: [1, 2],
     artifacts: [],
     trail: [{ who: "alo", text: "records.update (7)", when: "há 2 min", kind: "tool" }],
     when: "há 2 min",
@@ -573,6 +731,8 @@ export const CARDS: Card[] = [
     bot: "lance",
     owner: "caio",
     stage: "vez",
+    board: "campanhas",
+    step: "aprovacao",
     summary:
       "A campanha bateu o teto às 14h nos últimos 4 dias, com custo por venda abaixo da meta.",
     ask: {
@@ -581,7 +741,6 @@ export const CARDS: Card[] = [
       changes: [{ label: "Teto diário", before: "R$ 80", after: "R$ 120" }],
       to: "caio",
     },
-    steps: [2, 3],
     artifacts: [{ kind: "link", name: "Campanha de remarketing", meta: "Meta Ads" }],
     trail: [
       { who: "caio", text: "Lance, vê por que o remarketing para cedo.", when: "há 3 h" },
@@ -607,7 +766,6 @@ export const CARDS: Card[] = [
     bot: "regua",
     stage: "fila",
     summary: "Conferir se a compra está chegando com o valor certo.",
-    steps: [0, 3],
     artifacts: [],
     trail: [{ who: "voce", text: "Quando der, confere o pixel da loja.", when: "ontem" }],
     when: "ontem",
@@ -620,7 +778,6 @@ export const CARDS: Card[] = [
     bot: "alo",
     stage: "fila",
     summary: "Dorme até quinta, 18h. Aí confere se a cliente respondeu o e-mail da arte.",
-    steps: [1, 3],
     artifacts: [],
     wakes: [
       {
@@ -665,7 +822,6 @@ export const CARDS: Card[] = [
       ],
       action: "Continuar",
     },
-    steps: [2, 3],
     artifacts: [{ kind: "doc", name: "legendas.zip", meta: "8 arquivos" }],
     trail: [
       { who: "voce", text: "Legenda os 12 vídeos antigos do canal.", when: "há 1 h" },
@@ -702,7 +858,6 @@ export const CARDS: Card[] = [
       action: "Tentar de novo",
       to: "bia",
     },
-    steps: [2, 3],
     artifacts: [{ kind: "doc", name: "aviso-frete.md", meta: "1 mensagem" }],
     trail: [
       {
@@ -729,7 +884,6 @@ export const CARDS: Card[] = [
     stage: "cancelado",
     closed: { by: "voce", when: "seg 14h" },
     summary: "A cliente desistiu da parceria antes do roteiro.",
-    steps: [1, 4],
     artifacts: [],
     trail: [
       { who: "reel", text: "Listei três nomes com público parecido.", when: "seg 11h30" },
@@ -737,6 +891,110 @@ export const CARDS: Card[] = [
     ],
     when: "seg",
     cost: "6 créditos",
+  },
+  {
+    id: "c20",
+    title: "Guia de tamanhos para o blog",
+    bot: "lupa",
+    owner: "bia",
+    stage: "fazendo",
+    board: "conteudo",
+    step: "pesquisa",
+    summary: "Levantando o que as pessoas perguntam sobre tamanho antes de comprar.",
+    artifacts: [],
+    trail: [
+      {
+        who: "bia",
+        text: "As clientes perguntam muito de tamanho. Quero um guia no blog.",
+        when: "ter 14h10",
+      },
+      { who: "lupa", text: "search_console.query", when: "ter 14h12", kind: "tool" },
+      {
+        who: "lupa",
+        text: "Tenho 18 perguntas até aqui. Falta cruzar com as do atendimento.",
+        when: "ter 14h30",
+      },
+    ],
+    when: "há 25 min",
+    cost: "9 créditos",
+  },
+  {
+    id: "c21",
+    title: "Stories da pré-venda",
+    bot: "pena",
+    stage: "fila",
+    board: "conteudo",
+    step: "texto",
+    summary: "Quatro telas escritas. A revisão devolveu a tela 2.",
+    laps: 2,
+    bounce: "A revisão devolveu: a tela 2 promete prazo de entrega",
+    artifacts: [{ kind: "doc", name: "stories.md", meta: "4 telas" }],
+    trail: [
+      { who: "voce", text: "Quatro stories para a pré-venda de dezembro.", when: "ter 9h05" },
+      { who: "pena", text: "Quatro telas escritas.", when: "ter 9h40" },
+      {
+        who: "gate",
+        text: "As quatro telas têm título e texto. Avançou.",
+        when: "ter 9h40",
+        kind: "gate",
+      },
+      { who: "reel", text: "Arte montada, com a marca da cliente.", when: "ter 10h20" },
+      {
+        who: "selo",
+        text: "A tela 2 promete entrega em 3 dias, e a regra da cliente não deixa prometer prazo. Devolvi para o Texto.",
+        when: "ter 10h31",
+      },
+      {
+        who: "gate",
+        text: "Volta 2 de 3. O card voltou para o Texto.",
+        when: "ter 10h31",
+        kind: "gate",
+      },
+    ],
+    when: "há 40 min",
+    cost: "22 créditos",
+  },
+  {
+    id: "c22",
+    title: "Newsletter de dezembro",
+    bot: "dudoo",
+    stage: "fila",
+    board: "conteudo",
+    step: "pedido",
+    summary: "Pedido sem prazo. Com a data, entra na Pesquisa.",
+    missing: ["Prazo"],
+    artifacts: [],
+    trail: [
+      {
+        who: "voce",
+        text: "Uma newsletter de dezembro com as novidades da coleção.",
+        when: "hoje 8h50",
+      },
+      {
+        who: "dudoo",
+        text: "Anotei. Falta o prazo para eu pôr no caminho.",
+        when: "hoje 8h51",
+      },
+    ],
+    when: "hoje",
+    cost: "1 crédito",
+  },
+  {
+    id: "c23",
+    title: "Carrossel da pré-venda",
+    bot: "reel",
+    stage: "pronto",
+    board: "conteudo",
+    summary: "Publicado no Instagram na segunda, às 10h.",
+    artifacts: [{ kind: "carrossel", name: "Carrossel pré-venda", meta: "5 telas · Slides" }],
+    trail: [
+      { who: "voce", text: "Um carrossel anunciando a pré-venda.", when: "sex 11h" },
+      { who: "selo", text: "Marca conferida, sem ajustes.", when: "sex 15h12" },
+      { who: "voce", text: "agendou", when: "sex 15h30", kind: "decision" },
+      { who: "reel", text: "Publicado.", when: "seg 10h" },
+    ],
+    when: "seg",
+    cost: "44 créditos",
   },
 ];
 
@@ -760,6 +1018,107 @@ export function cardLabel(c: Card): string {
   if (isHalted(c)) return "Parado";
   if (c.stage === "vez" && !isMine(c)) return `Espera ${personOf(turnOf(c)).name}`;
   return stageLabel(c.stage);
+}
+
+/* ——— O card no board: a etapa, os pontos e mover à mão ——— */
+
+export const boardOf = (c: Card): Board => BOARDS.find((b) => b.id === c.board) ?? BOARDS[0]!;
+
+/**
+ * A etapa do card. O pronto é sempre a última coluna; no board simples a etapa sai do estado; no
+ * board com caminho ela é a que está gravada no card (e, sem ela, a entrada).
+ */
+export function stepOf(c: Card): Step {
+  const steps = boardOf(c).steps;
+  if (c.stage === "pronto") return steps[steps.length - 1]!;
+  const own = steps.find((s) => s.id === c.step && s.end !== "out");
+  if (own) return own;
+  return c.stage === "fila" ? steps[0]! : (steps[1] ?? steps[0]!);
+}
+
+/** A posição do card no caminho: a coluna dele (a partir de 1) e quantas o board tem. */
+export function stepAt(c: Card): [at: number, total: number] {
+  const steps = boardOf(c).steps;
+  return [steps.indexOf(stepOf(c)) + 1, steps.length];
+}
+
+/** A etiqueta da etapa: "Arte · 4 de 7". */
+export function stepLabel(c: Card): string {
+  const [at, total] = stepAt(c);
+  return `${stepOf(c).name} · ${at} de ${total}`;
+}
+
+/** O que falta para o card sair da etapa. Sem nada, a conferência passa. */
+export function gateFail(c: Card, step: Step): string | undefined {
+  const gate = step.gate;
+  if (!gate) return undefined;
+  const missing = gate.fields?.filter((f) => c.missing?.includes(f)) ?? [];
+  if (missing.length > 0) return `Falta preencher: ${missing.join(", ").toLowerCase()}`;
+  if (gate.artifact !== undefined && c.artifacts.length === 0)
+    return `Falta ${gate.artifact || "o artefato"}`;
+  return undefined;
+}
+
+/**
+ * Mover o card à mão para outra coluna do board dele. Para a frente, a conferência da etapa de
+ * onde ele sai roda como rodaria com o bot: sem o que ela pede, o card volta (`ok: false`) e o
+ * motivo fica nele. Para trás é devolver: conta uma volta. As duas coisas ficam na conversa.
+ */
+export function moveCard(c: Card, to: string, by: string = ME): { card: Card; ok: boolean } {
+  const board = boardOf(c);
+  const from = stepOf(c);
+  const target = board.steps.find((s) => s.id === to);
+  if (!target || target.id === from.id) return { card: c, ok: true };
+  const forward = board.steps.indexOf(target) > board.steps.indexOf(from);
+  const says = (text: string): TrailItem => ({ who: by, text, when: "agora", kind: "decision" });
+  const checks = (text: string): TrailItem => ({ who: "gate", text, when: "agora", kind: "gate" });
+
+  const fail = forward ? gateFail(c, from) : undefined;
+  if (fail)
+    return {
+      ok: false,
+      card: {
+        ...c,
+        fresh: false,
+        bounce: fail,
+        trail: [
+          ...c.trail,
+          says(`tentou mover para ${target.name}`),
+          checks(`${fail}. O card voltou para ${from.name}.`),
+        ],
+      },
+    };
+
+  const person = target.who && isPerson(target.who) ? target.who : undefined;
+  const stage: Stage =
+    target.end === "out"
+      ? "pronto"
+      : target.end === "in"
+        ? "fila"
+        : person
+          ? "vez"
+          : board.simple
+            ? "fazendo"
+            : "fila";
+  const trail = [...c.trail, says(`${forward ? "moveu" : "devolveu"} para ${target.name}`)];
+  if (forward && from.gate) trail.push(checks(`Conferência de ${from.name}: passou.`));
+  return {
+    ok: true,
+    card: {
+      ...c,
+      fresh: false,
+      stage,
+      step: board.simple ? undefined : target.id,
+      bot: target.who && target.who !== CARD_BOT && !person ? target.who : c.bot,
+      ask: person
+        ? { text: `${target.name}: pode seguir?`, action: "Aprovar", to: person }
+        : undefined,
+      halt: undefined,
+      bounce: undefined,
+      laps: forward ? c.laps : (c.laps ?? 0) + 1,
+      trail,
+    },
+  };
 }
 
 export type Verdict = "approve" | "return" | "continue" | "cancel" | "reopen";
@@ -833,7 +1192,6 @@ const shelved = (id: string, deck: string, title: string, bot: string, when: str
   bot,
   stage: "pronto",
   summary: "Entregue e conferido.",
-  steps: [4, 4],
   artifacts: [],
   trail: [
     { who: "voce", text: title, when },
@@ -1315,7 +1673,11 @@ export function diaryOf(bot: string, cards: Card[]): DiaryEntry[] {
         told: `Perguntou a ${nameIn(turnOf(c))}`,
       });
     else if (c.stage === "fazendo")
-      out.push({ when: c.when, text: `Passo ${c.steps[0]} de ${c.steps[1]}.`, card: c.id });
+      out.push({
+        when: c.when,
+        text: boardOf(c).simple ? "Trabalhando." : `Trabalhando na etapa ${stepLabel(c)}.`,
+        card: c.id,
+      });
     for (const t of c.trail.filter((x) => x.kind === "wake"))
       out.push({ when: t.when, text: t.text, card: c.id });
   }
@@ -1331,7 +1693,13 @@ export const looksLikeWork = (text: string) =>
   );
 
 /** Um card novo, a partir de um pedido em texto. Entra na fila, com a animação de dar a carta. */
-export function newCard(title: string, bot: string, cards: Card[], deck?: string): Card {
+export function newCard(
+  title: string,
+  bot: string,
+  cards: Card[],
+  deck?: string,
+  board?: string,
+): Card {
   // O título é o pedido, sem a menção e com a primeira letra maiúscula.
   const clean = title.replace(/@[\wÀ-ÿ]+\s*/g, "").trim() || title;
   return {
@@ -1340,8 +1708,8 @@ export function newCard(title: string, bot: string, cards: Card[], deck?: string
     deck,
     bot,
     stage: "fila",
+    board,
     summary: "Acabou de entrar. Espera a vez.",
-    steps: [0, 3],
     artifacts: [],
     trail: [{ who: ME, text: title, when: "agora" }],
     when: "agora",

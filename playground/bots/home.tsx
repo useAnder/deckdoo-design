@@ -283,7 +283,6 @@ export function Home({
         bot: guessBot(title),
         stage: "fila",
         summary: "Acabou de entrar. Espera a vez.",
-        steps: [0, 3],
         artifacts: [],
         trail: [{ who: "voce", text: title, when: "agora" }],
         when: "agora",

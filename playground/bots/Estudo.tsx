@@ -5,6 +5,7 @@ import {
   useState,
   type CSSProperties,
   type Dispatch,
+  type DragEvent as ReactDragEvent,
   type ReactNode,
   type SetStateAction,
 } from "react";
@@ -20,7 +21,7 @@ import {
   Title,
   useMantineColorScheme,
 } from "@mantine/core";
-import { useLocalStorage } from "@mantine/hooks";
+import { useLocalStorage, useMediaQuery } from "@mantine/hooks";
 import {
   ArrowLeft,
   ArrowRight,
@@ -28,9 +29,12 @@ import {
   ArrowsOutSimple,
   CardsThree,
   Moon,
+  PencilSimple,
   Plus,
   ShieldCheck,
+  ShieldWarning,
   Sun,
+  X,
 } from "@phosphor-icons/react";
 import {
   Block,
@@ -61,13 +65,16 @@ import {
   type BenchTab,
 } from "./card.js";
 import {
+  BOARDS,
   BOTS,
+  CARD_BOT,
   CARDS,
   DECKS,
   ME,
   SHELVED,
   STAGES,
   addDeck,
+  boardOf,
   botOf,
   cardLabel,
   cardMood,
@@ -76,13 +83,18 @@ import {
   guessBot,
   doingOf,
   moodOf,
+  moveCard,
+  saveBoard,
   stageLabel,
+  stepLabel,
+  stepOf,
   turnOf,
   type Bot,
   type Card,
   type Deck,
   type Verdict,
 } from "./data.js";
+import { BoardMaker, BotFilter, StepHead } from "./board.js";
 import { BotPage } from "./botpage.js";
 import { BotFace, BotStack, useAttend } from "./face.js";
 import { FocusHand, Home } from "./home.js";
@@ -96,10 +108,11 @@ import "./bots.css";
 /**
  * O estudo de bots, cards e decks (`/bots.html`): a interface do app de bots do DeckDoo
  * (`EloquentCore/docs/bots-e-board.md`), pensada em cards e não em conversa. A home (`home.tsx`)
- * e nove vistas de estudo (criar um bot está em `maker.tsx`, a biblioteca de decks em
- * `library.tsx`, a página do bot em `botpage.tsx`, a sala em `sala.tsx`): a turma (os bots como
- * a família do DuDoo), o bot (a linha direta, a memória, os lembretes e o diário dele), o card e
- * o deck (o átomo e o agrupamento), a mesa (o board com raias), a sala (o chat em grupo da mesa,
+ * e dez vistas de estudo (criar um bot está em `maker.tsx`, a biblioteca de decks em
+ * `library.tsx`, a página do bot em `botpage.tsx`, a sala em `sala.tsx`, o board em `board.tsx`):
+ * a turma (os bots como a família do DuDoo), o bot (a linha direta, a memória, os lembretes e o
+ * diário dele), o card e o deck (o átomo e o agrupamento), a mesa (as colunas por estado ou por
+ * etapa, com raias), montar um board (as colunas de um caminho), a sala (o chat em grupo da mesa,
  * onde conversar vira card), a sua vez (só o que espera você), os decks (a biblioteca) e o deck
  * aberto (o leque e a vida do card). Os cards são os mesmos em todas as vistas, e o produto é de
  * equipe: cada card que para espera uma pessoa, que pode não ser você. É estudo: nada daqui está
@@ -113,6 +126,7 @@ const VIEWS = [
   { value: "criar", label: "Criar um bot" },
   { value: "card", label: "Card e deck" },
   { value: "mesa", label: "A mesa" },
+  { value: "board", label: "Montar um board" },
   { value: "sala", label: "A sala" },
   { value: "vez", label: "Sua vez" },
   { value: "decks", label: "Decks" },
@@ -164,6 +178,11 @@ function Estudo() {
   const [, redraw] = useState(0);
   // O bot da página do bot (a linha direta): o último em que alguém clicou.
   const [botId, setBotId] = useState("dudoo");
+  // As colunas da mesa: por estado (a mesa geral) ou por etapa (um board aberto).
+  const [mesaCols, setMesaCols] = useState<ColMode>("estado");
+  const [boardId, setBoardId] = useState("conteudo");
+  // O board aberto na tela de montar; sem nenhum, um novo.
+  const [editId, setEditId] = useState<string | null>("conteudo");
   // O cancelado sai da mesa, da home e da biblioteca; continua no deck dele, esmaecido.
   const live = cards.filter((c) => c.stage !== "cancelado");
   const decide = (id: string, verdict: Verdict) =>
@@ -179,6 +198,17 @@ function Estudo() {
   };
   const seeOnTable = (id: string) => {
     setMesaFocus(id);
+    go("mesa");
+  };
+  const editBoard = (id: string | null) => {
+    setEditId(id);
+    go("board");
+  };
+  // Abrir um board é ver a mesa por etapa, com as colunas dele.
+  const seeBoard = (id: string) => {
+    setBoardId(id);
+    setMesaCols("etapa");
+    setMesaFocus(null);
     go("mesa");
   };
   const createDeck = (name: string) => {
@@ -247,6 +277,26 @@ function Estudo() {
           focus={mesaFocus}
           setFocus={setMesaFocus}
           openDeck={openDeck}
+          cols={mesaCols}
+          setCols={setMesaCols}
+          boardId={boardId}
+          setBoardId={setBoardId}
+          openBot={openBot}
+          editBoard={editBoard}
+        />
+      )}
+      {view === "board" && (
+        <BoardMaker
+          key={editId ?? "novo"}
+          boardId={editId}
+          setBoardId={setEditId}
+          cards={live}
+          onSave={(board) => {
+            saveBoard(board);
+            setEditId(board.id);
+            redraw((n) => n + 1);
+          }}
+          seeOnTable={seeBoard}
         />
       )}
       {view === "sala" && (
@@ -558,6 +608,14 @@ function CardEDeck({ openDeck }: { openDeck: (id: string) => void }) {
 /* ——————————————————————————— 3. a mesa ——————————————————————————— */
 
 type LaneMode = "bots" | "decks" | "none";
+/** As colunas da mesa: os estados do card (a mesa de sempre) ou as etapas de um board. */
+type ColMode = "estado" | "etapa";
+
+const LANES: Record<LaneMode, string> = {
+  bots: "Raias por bot",
+  decks: "Raias por deck",
+  none: "Sem raias",
+};
 type SetCards = Dispatch<SetStateAction<Card[]>>;
 
 function LaneBot({ bot, cards }: { bot: Bot; cards: Card[] }) {
@@ -618,6 +676,12 @@ function Mesa({
   focus,
   setFocus,
   openDeck,
+  cols,
+  setCols,
+  boardId,
+  setBoardId,
+  openBot,
+  editBoard,
 }: {
   allCards: Card[];
   /** Os cancelados: fora das casas, numa gaveta no pé da mesa. */
@@ -629,15 +693,58 @@ function Mesa({
   focus: string | null;
   setFocus: (id: string | null) => void;
   openDeck: (id: string) => void;
+  cols: ColMode;
+  setCols: (cols: ColMode) => void;
+  /** O board das colunas por etapa. */
+  boardId: string;
+  setBoardId: (id: string) => void;
+  openBot: (id: string) => void;
+  editBoard: (id: string | null) => void;
 }) {
   const focusDeck = deckOf(focus ?? undefined);
   // A mesa é da equipe: por padrão mostra os cards de todos; "Minhas" deixa só os que você
   // pediu e os que esperam você.
   const [whose, setWhose] = useState<"todos" | "minhas">("todos");
-  const cards = (focus ? allCards.filter((c) => c.deck === focus) : allCards).filter(
-    (c) => whose === "todos" || (c.owner ?? ME) === ME || turnOf(c) === ME,
-  );
+  // Por estado, a mesa de sempre, com os cards de todos os boards. Por etapa, as colunas de um
+  // board (cada um tem o seu caminho) e só os cards dele.
+  const byStep = cols === "etapa";
+  const board = BOARDS.find((b) => b.id === boardId) ?? BOARDS[0]!;
+  const onBoard = (c: Card) => !byStep || boardOf(c).id === board.id;
+  // O filtro de bots: mais de um por vez; a mesa mostra só os cards deles.
+  const [picked, setPicked] = useState<string[]>([]);
+  const scoped = (focus ? allCards.filter((c) => c.deck === focus) : allCards)
+    .filter((c) => whose === "todos" || (c.owner ?? ME) === ME || turnOf(c) === ME)
+    .filter(onBoard);
+  const cards = scoped.filter((c) => picked.length === 0 || picked.includes(c.bot));
   const [mode, setMode] = useState<LaneMode>("bots");
+  // Por etapa a coluna já diz quem faz: a raia por bot só sobra no board que tem a coluna
+  // "o bot do card" (o Geral). Em tela estreita ela não cabe, e o filtro de bots faz o papel.
+  const [stepLanes, setStepLanes] = useState<LaneMode>("none");
+  const narrow = useMediaQuery("(max-width: 760px)") ?? false;
+  const laneOptions: LaneMode[] = (
+    byStep && !board.steps.some((s) => s.who === CARD_BOT)
+      ? (["decks", "none"] as const)
+      : (["bots", "decks", "none"] as const)
+  ).filter((m) => !narrow || m !== "bots");
+  const wanted = byStep ? stepLanes : mode;
+  const laneMode: LaneMode = laneOptions.includes(wanted) ? wanted : "none";
+  const columns = byStep
+    ? board.steps.map((s) => ({
+        id: s.id,
+        step: s,
+        stage: undefined,
+        has: (c: Card) => stepOf(c).id === s.id,
+      }))
+    : STAGES.map((s) => ({
+        id: s.id as string,
+        step: undefined,
+        stage: s,
+        has: (c: Card) => c.stage === s.id,
+      }));
+  // Mover à mão: a coluna debaixo do card arrastado, o card que a conferência devolveu e o aviso.
+  const [over, setOver] = useState<string | null>(null);
+  const [bounced, setBounced] = useState<string | null>(null);
+  const [note, setNote] = useState<{ title: string; text: string } | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [who, setWho] = useState("auto");
@@ -658,6 +765,7 @@ function Mesa({
     const end = () => {
       dragging.current = false;
       setDrag(null);
+      setOver(null);
     };
     document.addEventListener("dragover", follow);
     document.addEventListener("drop", end, true);
@@ -669,10 +777,12 @@ function Mesa({
     };
   }, [drag]);
 
+  const path = byStep && !board.simple;
   const give = () => {
     const title = text.trim();
     if (!title) return;
-    const bot = who === "auto" ? guessBot(title) : who;
+    // No board com caminho quem pega o card é a etapa: ele entra no pedido, com o DuDoo.
+    const bot = path ? "dudoo" : who === "auto" ? guessBot(title) : who;
     setCards((cs) => [
       {
         id: `n${cs.length + 1}`,
@@ -680,8 +790,9 @@ function Mesa({
         deck: focus ?? undefined,
         bot,
         stage: "fila",
+        board: byStep ? board.id : undefined,
+        step: path ? board.steps[0]!.id : undefined,
         summary: "Acabou de entrar. Espera a vez.",
-        steps: [0, 3],
         artifacts: [],
         trail: [{ who: "voce", text: title, when: "agora" }],
         when: "agora",
@@ -694,15 +805,18 @@ function Mesa({
   };
 
   const lanes: { key: string; head: ReactNode; cards: Card[] }[] =
-    mode === "bots"
+    laneMode === "bots"
       ? BOTS.map((b) => ({
           key: b.id,
           head: <LaneBot bot={b} cards={cards} />,
           cards: cards.filter((c) => c.bot === b.id),
-        })).filter((lane) => !focus || lane.cards.length > 0)
-      : mode === "decks"
+        }))
+          .filter((lane) => !(focus || byStep) || lane.cards.length > 0)
+          .filter((lane) => picked.length === 0 || picked.includes(lane.key))
+      : laneMode === "decks"
         ? [...DECKS, undefined]
             .filter((d) => !focus || d?.id === focus)
+            .filter((d) => !byStep || cards.some((c) => c.deck === d?.id))
             .map((d) => {
               const list = cards.filter((c) => c.deck === d?.id);
               return {
@@ -718,6 +832,7 @@ function Mesa({
     <div
       className="bt-drag"
       data-dragging={drag?.id === c.id || undefined}
+      data-bounced={bounced === c.id || undefined}
       draggable
       onDragStart={(e) => {
         e.dataTransfer.setData("text/plain", c.id);
@@ -747,15 +862,43 @@ function Mesa({
       <BoardCard
         card={c}
         hideDeck={hideDeck || !!focus}
+        pill={byStep}
+        onBoard={byStep ? undefined : seeBoard}
         onOpen={(x) => setOpenId(x.id)}
         onDecide={(x, verdict) => decide(x.id, verdict)}
       />
     </div>
   );
 
+  // A marca da etapa no card abre o board dela: a mesa passa a mostrar as colunas dele.
+  const seeBoard = (id: string) => {
+    setBoardId(id);
+    setCols("etapa");
+  };
+
+  // Soltar numa coluna do board é mover à mão. Para a frente, a conferência da etapa de onde o
+  // card sai roda: se falta o que ela pede, o card volta para o lugar e diz por quê.
+  const drop = (stepId: string) => (e: ReactDragEvent) => {
+    e.preventDefault();
+    setOver(null);
+    const card = allCards.find((c) => c.id === e.dataTransfer.getData("text/plain"));
+    if (!card || !onBoard(card)) return;
+    const moved = moveCard(card, stepId);
+    setCards((cs) => cs.map((c) => (c.id === card.id ? moved.card : c)));
+    if (moved.ok) {
+      setNote(null);
+      return;
+    }
+    setNote({ title: card.title, text: moved.card.bounce ?? "" });
+    setBounced(card.id);
+    setTimeout(() => setBounced(null), 700);
+  };
+
   const cell = (list: Card[]) => {
-    if (mode !== "none" || focus)
-      return <Pile cards={list} render={(c) => render(c, mode === "decks")} />;
+    // Por etapa não tem pilha: cada card fica à vista na coluna dele.
+    if (byStep) return list.map((c) => <div key={c.id}>{render(c, laneMode === "decks")}</div>);
+    if (laneMode !== "none" || focus)
+      return <Pile cards={list} render={(c) => render(c, laneMode === "decks")} />;
     // Sem raias: os cards de um deck na mesma casa viram a pilha dele; os avulsos ficam soltos.
     const loose = list.filter((c) => !c.deck);
     return (
@@ -786,17 +929,22 @@ function Mesa({
           <TextInput
             value={text}
             onChange={(e) => setText(e.currentTarget.value)}
-            placeholder="O que precisa ser feito? Vira um card."
+            placeholder={
+              path
+                ? `O que precisa ser feito? Entra no pedido de ${board.name}.`
+                : "O que precisa ser feito? Vira um card."
+            }
             aria-label="Novo card"
             leftSection={<Plus size={16} />}
           />
           <Select
-            value={who}
+            value={path ? "auto" : who}
             onChange={(v) => v && setWho(v)}
             allowDeselect={false}
+            disabled={path}
             aria-label="Quem pega o card"
             data={[
-              { value: "auto", label: "DuDoo escolhe" },
+              { value: "auto", label: path ? "As etapas escolhem" : "DuDoo escolhe" },
               ...BOTS.filter((b) => b.id !== "dudoo").map((b) => ({ value: b.id, label: b.name })),
             ]}
           />
@@ -815,24 +963,67 @@ function Mesa({
             ]}
           />
           <SegmentedControl
-            value={mode}
-            onChange={(v) => setMode(v as LaneMode)}
+            value={cols}
+            onChange={(v) => setCols(v as ColMode)}
+            aria-label="Colunas da mesa"
             data={[
-              { value: "bots", label: "Raias por bot" },
-              { value: "decks", label: "Raias por deck" },
-              { value: "none", label: "Sem raias" },
+              { value: "estado", label: "Por estado" },
+              { value: "etapa", label: "Por etapa" },
             ]}
+          />
+          <SegmentedControl
+            value={laneMode}
+            onChange={(v) => (byStep ? setStepLanes : setMode)(v as LaneMode)}
+            aria-label="Raias da mesa"
+            data={laneOptions.map((m) => ({ value: m, label: LANES[m] }))}
           />
         </div>
       </div>
 
+      {byStep && (
+        <div className="bt-board-bar">
+          <span className="dd-eyebrow">Board</span>
+          <PillTabs
+            value={board.id}
+            onChange={setBoardId}
+            tabs={BOARDS.map((b) => ({
+              value: b.id,
+              label: b.name,
+              count: allCards.filter((c) => boardOf(c).id === b.id).length,
+            }))}
+          />
+          <span className="bt-board-note dd-muted">{board.note}</span>
+          <Button
+            variant="default"
+            size="xs"
+            leftSection={<PencilSimple size={14} />}
+            onClick={() => editBoard(board.id)}
+          >
+            {board.simple ? "Ver o board" : "Editar o board"}
+          </Button>
+          <Button
+            variant="subtle"
+            color="gray"
+            size="xs"
+            leftSection={<Plus size={14} />}
+            onClick={() => editBoard(null)}
+          >
+            Novo board
+          </Button>
+        </div>
+      )}
+
+      <BotFilter bots={BOTS} cards={scoped} picked={picked} onPick={setPicked} onOpen={openBot} />
+
       <div className="bt-shelf">
         <span className="dd-eyebrow">Decks</span>
-        {DECKS.map((d) => (
+        {DECKS.filter(
+          (d) => !byStep || focus === d.id || allCards.some((c) => c.deck === d.id && onBoard(c)),
+        ).map((d) => (
           <ShelfDeck
             key={d.id}
             deck={d}
-            cards={allCards.filter((c) => c.deck === d.id)}
+            cards={allCards.filter((c) => c.deck === d.id && onBoard(c))}
             active={focus === d.id}
             onPick={() => setFocus(focus === d.id ? null : d.id)}
             onDropCard={(id) =>
@@ -841,7 +1032,9 @@ function Mesa({
           />
         ))}
         <span className="bt-shelf-hint dd-muted">
-          Clique num deck para ver só ele na mesa. Arraste um card até um deck para juntar.
+          {byStep
+            ? "Só os decks com cards neste board: um deck pode ter cards de mais de um. Arraste um card para outra coluna para mover à mão."
+            : "Clique num deck para ver só ele na mesa. Arraste um card até um deck para juntar."}
         </span>
       </div>
 
@@ -863,28 +1056,88 @@ function Mesa({
         </div>
       )}
 
-      <div className="bt-board">
-        <div className="bt-grid" data-lanes={mode !== "none" || undefined}>
-          {mode !== "none" && <div className="bt-corner" />}
-          {STAGES.map((s) => (
-            <div key={s.id} className="bt-col-head" data-stage={s.id}>
-              <b>{s.id === "vez" && whose === "todos" ? "Vez de alguém" : s.label}</b>
-              <Count>{cards.filter((c) => c.stage === s.id).length}</Count>
-              <small className="dd-muted">{s.hint}</small>
-            </div>
-          ))}
+      {note && (
+        <p className="bt-bounce-note" role="status">
+          <ShieldWarning size={16} />
+          <span>
+            A conferência devolveu <b>{note.title}</b>: {note.text.toLowerCase()}. O card ficou onde
+            estava.
+          </span>
+          <ActionIcon
+            variant="subtle"
+            color="gray"
+            size="sm"
+            aria-label="Fechar o aviso"
+            onClick={() => setNote(null)}
+          >
+            <X size={14} />
+          </ActionIcon>
+        </p>
+      )}
+
+      <div
+        className="bt-board"
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null);
+        }}
+      >
+        <div
+          className="bt-grid"
+          data-lanes={laneMode !== "none" || undefined}
+          data-steps={byStep || undefined}
+          style={{ "--bt-cols": columns.length } as CSSProperties}
+        >
+          {laneMode !== "none" && <div className="bt-corner" />}
+          {columns.map((col) =>
+            col.step ? (
+              <StepHead
+                key={col.id}
+                step={col.step}
+                count={cards.filter(col.has).length}
+                over={over === col.id}
+              />
+            ) : (
+              <div key={col.id} className="bt-col-head" data-stage={col.id}>
+                <b>{col.id === "vez" && whose === "todos" ? "Vez de alguém" : col.stage.label}</b>
+                <Count>{cards.filter(col.has).length}</Count>
+                <small className="dd-muted">{col.stage.hint}</small>
+              </div>
+            ),
+          )}
           {lanes.map((lane) => (
             <div key={lane.key} className="bt-lane">
               {lane.head}
-              {STAGES.map((s) => (
-                <div key={s.id} className="bt-cell" data-stage={s.id}>
-                  {cell(lane.cards.filter((c) => c.stage === s.id))}
+              {columns.map((col) => (
+                <div
+                  key={col.id}
+                  className="bt-cell"
+                  data-stage={col.stage?.id}
+                  data-over={over === col.id || undefined}
+                  data-fixed={(col.step?.who && col.step.who !== CARD_BOT) || undefined}
+                  onDragOver={
+                    col.step
+                      ? (e) => {
+                          e.preventDefault();
+                          setOver(col.id);
+                        }
+                      : undefined
+                  }
+                  onDrop={col.step ? drop(col.id) : undefined}
+                >
+                  {cell(lane.cards.filter(col.has))}
                 </div>
               ))}
             </div>
           ))}
         </div>
       </div>
+
+      {byStep && scoped.length === 0 && (
+        <p className="bt-board-empty dd-muted">
+          Nenhum card neste board{focusDeck ? ` no deck ${focusDeck.name}` : ""}. O card dado aqui
+          entra em {board.steps[0]!.name}.
+        </p>
+      )}
 
       {gone.length > 0 && (
         <details className="bt-gone">
@@ -917,7 +1170,7 @@ function Mesa({
             transform: `translate(${drag.x - drag.dx}px, ${drag.y - drag.dy}px)`,
           }}
         >
-          <BoardCard card={{ ...dragCard, fresh: false }} hideDeck={drag.hideDeck} />
+          <BoardCard card={{ ...dragCard, fresh: false }} hideDeck={drag.hideDeck} pill={byStep} />
         </div>
       )}
 
@@ -948,7 +1201,7 @@ function WorkingBot({ card }: { card: Card }) {
         <b>{bot.name}</b>
         <small className="dd-muted">{card.title}</small>
       </span>
-      <StepDots steps={card.steps} />
+      <StepDots card={card} />
     </li>
   );
 }
@@ -1032,7 +1285,7 @@ function Leque({
                       <small>{bot.role}</small>
                     </span>
                   </div>
-                  <CardMarks card={c} />
+                  <CardMarks card={c} hideStep />
                   <p className="dd-muted">{c.summary}</p>
                   <AskBox card={c}>
                     <AskActions card={c} onDecide={(verdict) => onDecide(c.id, verdict)} />
@@ -1040,9 +1293,7 @@ function Leque({
                   <div className="bt-big-foot dd-num">
                     <span>{c.when}</span>
                     <span>{c.cost}</span>
-                    <span>
-                      {c.steps[0]} de {c.steps[1]} passos
-                    </span>
+                    <span>{boardOf(c).simple ? "Board Geral" : stepLabel(c)}</span>
                   </div>
                 </div>
                 <div className="bt-leque-side">

@@ -1654,15 +1654,16 @@
   overflow-x: auto;
 }
 
+/* As colunas são quatro por estado; por etapa, as do board (`--bt-cols`). */
 .bt-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(248px, 1fr));
-  min-width: 992px;
+  grid-template-columns: repeat(var(--bt-cols, 4), minmax(248px, 1fr));
+  min-width: calc(var(--bt-cols, 4) * 248px);
 }
 
 .bt-grid[data-lanes] {
-  grid-template-columns: 196px repeat(4, minmax(236px, 1fr));
-  min-width: 1140px;
+  grid-template-columns: 196px repeat(var(--bt-cols, 4), minmax(236px, 1fr));
+  min-width: calc(196px + var(--bt-cols, 4) * 236px);
 }
 
 .bt-col-head {
@@ -4169,5 +4170,574 @@ button.bt-tag:hover {
   .bt-caps li > :last-child {
     grid-column: 1 / -1;
     justify-self: start;
+  }
+}
+
+/* ——————————————————————————— O board: colunas por etapa ——————————————————————————— */
+
+/* Os pontos do card são as colunas do board; a etapa em que ele está leva um anel. */
+.bt-steps i[data-current] {
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 26%, transparent);
+}
+
+/* A marca da etapa ("Arte · 4 de 7"): na mesa por estado, um clique abre o board dela. */
+.bt-mark[data-step] {
+  background: var(--dd-sunken);
+  box-shadow: none;
+  color: var(--dd-ink);
+}
+
+button.bt-mark {
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+button.bt-mark:hover {
+  background: var(--dd-hover);
+}
+
+button.bt-mark:focus-visible {
+  outline: 2px solid var(--dd-accent);
+  outline-offset: 2px;
+}
+
+.bt-marks .bt-deck-chip {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A conferência devolveu o card: o motivo no lugar do resumo, no tom de atenção. */
+.bt-card-text[data-bounce] {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  color: var(--dd-ink);
+  font-weight: 600;
+}
+
+.bt-card-text[data-bounce] svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--dd-attention);
+}
+
+.bt-drag[data-bounced] {
+  animation: bt-bounce 520ms cubic-bezier(0.3, 1.4, 0.5, 1) both;
+}
+
+@keyframes bt-bounce {
+  from {
+    transform: translateX(72px) rotate(2deg);
+    opacity: 0.4;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+.bt-bounce-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0;
+  padding: 8px 10px 8px 12px;
+  border-radius: var(--dd-r-item);
+  background: color-mix(in srgb, var(--dd-attention) 14%, transparent);
+  font-size: 13.5px;
+}
+
+.bt-bounce-note > svg {
+  flex: none;
+  color: var(--dd-attention);
+}
+
+/* O trilho do card aberto, no board com caminho: as etapas; só a atual leva o nome. */
+.bt-rail[data-path] {
+  gap: 4px;
+  padding-bottom: 20px;
+}
+
+.bt-rail[data-path] li {
+  position: relative;
+  min-width: 0;
+}
+
+.bt-rail[data-path] span {
+  display: none;
+}
+
+.bt-rail[data-path] li[data-current] span {
+  position: absolute;
+  top: 10px;
+  left: 0;
+  display: block;
+  white-space: nowrap;
+}
+
+.bt-rail[data-path] li[data-current][data-side="end"] span {
+  right: 0;
+  left: auto;
+}
+
+/* A barra do board (só por etapa): qual caminho a mesa mostra, e a porta para editar. */
+.bt-board-bar,
+.bt-botfilter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.bt-board-note {
+  flex: 1 1 240px;
+  min-width: 0;
+  font-size: 12.5px;
+}
+
+.bt-board-empty {
+  margin: -8px 0 0;
+  font-size: 13.5px;
+}
+
+/* O filtro de bots: a fileira de rostos, mais de um por vez. */
+.bt-botfilter .dd-tabs {
+  min-width: 0;
+}
+
+.bt-botfilter .dd-tab {
+  padding: 5px 12px 5px 6px;
+  font-size: 13.5px;
+}
+
+.bt-botfilter .dd-tab:first-child {
+  padding-left: 14px;
+}
+
+.bt-botfilter .dd-tab[data-empty]:not([data-active]) {
+  color: var(--dd-ink-faint);
+}
+
+.bt-botfilter .dd-tab[data-empty] .dd-count {
+  display: none;
+}
+
+.bt-botfilter .dd-tab .dd-count {
+  color: var(--dd-ink-muted);
+  font-size: 12px;
+}
+
+.bt-botfilter .dd-tab[data-active] .dd-count {
+  color: inherit;
+  opacity: 0.7;
+}
+
+/* O cabeçalho da coluna por etapa: o nome, a contagem, quem faz e o modo. */
+.bt-grid[data-steps] {
+  grid-template-columns: repeat(var(--bt-cols), minmax(196px, 1fr));
+  min-width: calc(var(--bt-cols) * 196px);
+  max-width: calc(var(--bt-cols) * 352px);
+}
+
+.bt-grid[data-steps][data-lanes] {
+  grid-template-columns: 196px repeat(var(--bt-cols), minmax(196px, 1fr));
+  min-width: calc(196px + var(--bt-cols) * 196px);
+  max-width: calc(196px + var(--bt-cols) * 352px);
+}
+
+.bt-step-head {
+  gap: 4px 8px;
+  border-left: 1px solid transparent;
+}
+
+.bt-step-who {
+  display: flex;
+  flex-basis: 100%;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.bt-step-head[data-end] .bt-step-who {
+  color: var(--dd-ink-muted);
+  font-weight: 500;
+}
+
+.bt-step-mode {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.bt-step-gate {
+  display: inline-grid;
+  place-items: center;
+  margin-left: 2px;
+  border-radius: 50%;
+  color: var(--dd-ink);
+  cursor: help;
+}
+
+.bt-step-gate:focus-visible {
+  outline: 2px solid var(--dd-accent);
+  outline-offset: 2px;
+}
+
+/* O lugar vago de "o bot do card": um rosto tracejado. */
+.bt-anybot {
+  display: inline-block;
+  flex: none;
+  border: 1.5px dashed var(--dd-ink-faint);
+  border-radius: 50%;
+}
+
+/* A coluna debaixo do card arrastado. */
+.bt-step-head[data-over],
+.bt-cell[data-over] {
+  background: var(--dd-hover);
+}
+
+.bt-grid[data-steps] .bt-cell {
+  min-height: 120px;
+}
+
+.bt-grid[data-steps] .bt-lane:last-child .bt-cell {
+  border-radius: 0 0 var(--dd-r-block) var(--dd-r-block);
+}
+
+/* Na coluna de bot fixo o cabeçalho já diz o nome: no card fica só o rosto. */
+.bt-grid[data-steps] .bt-cell[data-fixed] .bt-card-bot {
+  display: none;
+}
+
+.bt-grid[data-steps] .bt-card-top .dd-status {
+  white-space: nowrap;
+}
+
+/* ——— Montar um board ——— */
+
+.bt[data-view="board"] {
+  gap: 20px;
+}
+
+.bt-bmake {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 1280px;
+}
+
+.bt-bmake-bar {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.bt-bmake-cols {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.bt-bmake-side {
+  position: sticky;
+  top: 108px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bt-bmake-name {
+  margin-top: 6px;
+  font-size: 22px;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+}
+
+.bt-bmake-sum {
+  font-size: 12.5px;
+}
+
+.bt-bmake-foot {
+  margin: 14px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--dd-border);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.bt-bmake-fields > :nth-child(3) {
+  grid-column: auto;
+}
+
+.bt-bmake-add {
+  margin-top: 12px;
+}
+
+/* O caminho, de cima para baixo: uma linha por coluna. */
+.bt-path {
+  display: flex;
+  flex-direction: column;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bt-path li {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 7px 0;
+}
+
+.bt-path li > :first-child {
+  flex: none;
+  width: 24px;
+  margin-top: 1px;
+}
+
+.bt-path li > svg:first-child {
+  height: 24px;
+  padding: 2px;
+  color: var(--dd-ink-muted);
+}
+
+.bt-path li:not(:last-child)::before {
+  position: absolute;
+  top: 34px;
+  bottom: -4px;
+  left: 11.5px;
+  width: 1px;
+  background: var(--dd-border-strong);
+  content: "";
+}
+
+.bt-path li > span:not(.bt-face):not(.dd-count):not(.bt-anybot):not(.bt-who) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  font-size: 13.5px;
+  line-height: 1.3;
+}
+
+.bt-path small {
+  color: var(--dd-ink-muted);
+  font-size: 12px;
+}
+
+.bt-path-gate {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.bt-path-gate svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+/* As colunas no editor: uma linha com o nome, quem faz e o modo; embaixo, as skills e a conferência. */
+.bt-bsteps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bt-bstep {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--dd-r-block);
+  background: var(--dd-sunken);
+}
+
+.bt-bstep[data-dragging] {
+  outline: 1.5px dashed color-mix(in srgb, currentColor 30%, transparent);
+  outline-offset: -1.5px;
+  background: transparent;
+}
+
+.bt-bstep[data-dragging] > * {
+  opacity: 0.35;
+}
+
+.bt-bstep-main {
+  display: grid;
+  grid-template-columns: 20px 22px minmax(0, 1.1fr) minmax(0, 1fr) auto auto;
+  gap: 10px;
+  align-items: center;
+}
+
+.bt-bstep-grip {
+  display: grid;
+  place-items: center;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--dd-ink-faint);
+}
+
+.bt-bstep-grip[data-grab] {
+  color: var(--dd-ink-muted);
+  cursor: grab;
+}
+
+.bt-bstep-grip[data-grab]:hover {
+  background: var(--dd-hover);
+  color: var(--dd-ink);
+}
+
+.bt-bstep-n {
+  color: var(--dd-ink-muted);
+  font-size: 12px;
+}
+
+.bt-bstep-end {
+  display: flex;
+  grid-column: 4 / -1;
+  align-items: center;
+  gap: 8px;
+  color: var(--dd-ink-muted);
+  font-size: 13px;
+}
+
+.bt-bstep-tools {
+  display: flex;
+  gap: 2px;
+}
+
+.bt-bstep-more {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+  gap: 12px 16px;
+  align-items: start;
+  padding-left: 62px;
+}
+
+.bt-bstep[data-end] .bt-bstep-more {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.bt-bstep-gate {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bt-bstep-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.55;
+}
+
+/* Duas linhas: o artefato (a caixa e qual) e, embaixo, os campos obrigatórios e o teto de voltas. */
+.bt-bstep-gate > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px 10px;
+  align-items: center;
+}
+
+.bt-bstep-gate > div > .mantine-TextInput-root {
+  grid-column: 2 / -1;
+}
+
+.bt-bstep-gate > div > .mantine-TagsInput-root {
+  grid-column: 1 / 3;
+}
+
+.bt-bstep-laps {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--dd-ink-muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.bt-bstep-laps .mantine-NumberInput-root {
+  width: 84px;
+}
+
+/* Com mais de uma linha de etiquetas o campo cresce: o canto de pílula viraria um oval. */
+.bt-bstep :is(.mantine-TagsInput-input, .mantine-MultiSelect-input) {
+  border-radius: min(var(--dd-r-pill), 18px);
+}
+
+.bt-bstep[data-end] .bt-bstep-gate > div {
+  grid-template-columns: minmax(0, 420px);
+}
+
+.bt-bstep[data-end] .bt-bstep-gate > div > .mantine-TagsInput-root {
+  grid-column: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bt-drag[data-bounced] {
+    animation: none;
+  }
+}
+
+@media (max-width: 1100px) {
+  .bt-bmake-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bt-bmake-side {
+    position: static;
+  }
+  .bt-bstep-gate > div {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .bt-bstep-gate > div > .mantine-TagsInput-root {
+    grid-column: 1 / -1;
+  }
+  .bt-bstep-laps {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 760px) {
+  /* Em tela estreita a fileira de rostos rola de lado e faz o papel da raia por bot. */
+  .bt-botfilter .dd-tabs {
+    flex-wrap: nowrap;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .bt-botfilter .dd-tab {
+    flex: none;
+  }
+  .bt-bstep-main {
+    grid-template-columns: 20px 22px minmax(0, 1fr) auto;
+  }
+  .bt-bstep-main > .mantine-Select-root,
+  .bt-bstep-main > .mantine-SegmentedControl-root,
+  .bt-bstep-end {
+    grid-column: 3 / -1;
+  }
+  .bt-bstep-tools {
+    grid-row: 1;
+    grid-column: 4;
+  }
+  .bt-bstep-more {
+    grid-template-columns: minmax(0, 1fr);
+    padding-left: 0;
   }
 }

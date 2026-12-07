@@ -21,9 +21,11 @@ import {
   Link as LinkIcon,
   Paperclip,
   PaperPlaneTilt,
+  Path,
   PauseCircle,
   Repeat,
   ShieldCheck,
+  ShieldWarning,
   Table,
   Wrench,
   X,
@@ -34,6 +36,7 @@ import {
   MEMOS,
   RULE_ASK,
   STAGES,
+  boardOf,
   botOf,
   cardLabel,
   cardMood,
@@ -43,6 +46,8 @@ import {
   isPerson,
   nameIn,
   personOf,
+  stepAt,
+  stepLabel,
   turnOf,
   type Artifact,
   type Card,
@@ -85,12 +90,13 @@ export function DeckChip({ deck, count }: { deck?: Deck; count?: number }) {
   );
 }
 
-export function StepDots({ steps }: { steps: [number, number] }) {
-  const [done, total] = steps;
+/** Os pontos do card: as colunas do board dele, até a etapa em que está. */
+export function StepDots({ card }: { card: Card }) {
+  const [at, total] = stepAt(card);
   return (
-    <span className="bt-steps" title={`${done} de ${total} passos`}>
+    <span className="bt-steps" title={stepLabel(card)}>
       {Array.from({ length: total }, (_, i) => (
-        <i key={i} data-done={i < done || undefined} />
+        <i key={i} data-done={i < at || undefined} data-current={i === at - 1 || undefined} />
       ))}
     </span>
   );
@@ -170,12 +176,55 @@ export function Trail({ items, size }: { items: TrailItem[]; size?: number }) {
   );
 }
 
-/** As marcas de hora do card: o lembrete que o faz dormir ("volta qui 18h") e a rotina. */
-export function CardMarks({ card }: { card: Card }) {
-  const wake = card.stage === "pronto" || card.stage === "cancelado" ? undefined : card.wakes?.[0];
-  if (!wake && !card.repeat) return null;
+/**
+ * As marcas do card: a etapa do board ("Arte · 4 de 7"), as voltas, o lembrete que o faz dormir
+ * ("volta qui 18h") e a rotina. No board simples a etapa é o estado, e a marca dela não aparece;
+ * na mesa por etapa quem diz a etapa é a coluna (`hideStep`). Com `onBoard`, a marca da etapa
+ * abre o board dela.
+ */
+export function CardMarks({
+  card,
+  hideStep,
+  lead,
+  onBoard,
+}: {
+  card: Card;
+  hideStep?: boolean;
+  /** O que vai na frente das marcas (na mesa por etapa, a etiqueta do deck). */
+  lead?: ReactNode;
+  onBoard?: (board: string) => void;
+}) {
+  const open = card.stage !== "pronto" && card.stage !== "cancelado";
+  const wake = open ? card.wakes?.[0] : undefined;
+  const board = boardOf(card);
+  const step = !hideStep && !board.simple && card.stage !== "cancelado" ? stepLabel(card) : "";
+  const cap = board.steps.find((s) => s.gate?.laps)?.gate?.laps;
+  const laps = open && card.laps ? `volta ${card.laps}${cap ? ` de ${cap}` : ""}` : "";
+  if (!wake && !card.repeat && !step && !laps && !lead) return null;
   return (
     <span className="bt-marks">
+      {lead}
+      {step &&
+        (onBoard ? (
+          <button
+            type="button"
+            className="bt-mark"
+            data-step
+            title={`Board ${board.name}: ver por etapa`}
+            onClick={() => onBoard(board.id)}
+          >
+            <Path size={12} /> {step}
+          </button>
+        ) : (
+          <span className="bt-mark" data-step title={`Board ${board.name}`}>
+            <Path size={12} /> {step}
+          </span>
+        ))}
+      {laps && (
+        <span className="bt-mark" title="Quantas vezes o card voltou para uma etapa anterior">
+          <ArrowUUpLeft size={12} /> {laps}
+        </span>
+      )}
       {wake && (
         <span className="bt-mark" data-wake title={wake.note}>
           <Alarm size={12} /> volta {wake.when}
@@ -473,11 +522,17 @@ export function BoardCard({
   onOpen,
   onDecide,
   hideDeck,
+  pill,
+  onBoard,
 }: {
   card: Card;
   onOpen?: (card: Card) => void;
   onDecide?: (card: Card, verdict: Verdict) => void;
   hideDeck?: boolean;
+  /** Na mesa por etapa: a coluna diz a etapa, e o card leva a pílula do estado. */
+  pill?: boolean;
+  /** A marca da etapa abre o board dela. */
+  onBoard?: (board: string) => void;
 }) {
   const [flipped, setFlipped] = useState(false);
   const { attend, bind } = useAttend();
@@ -496,7 +551,9 @@ export function BoardCard({
       <div className="bt-card-inner">
         <div className="bt-card-side bt-card-front" inert={flipped}>
           <div className="bt-card-top">
-            {!hideDeck && <DeckChip deck={deckOf(card.deck)} />}
+            {pill
+              ? card.stage !== "pronto" && <Status tone={cardTone(card)}>{cardLabel(card)}</Status>
+              : !hideDeck && <DeckChip deck={deckOf(card.deck)} />}
             <span className="bt-card-when">{card.when}</span>
             <FlipButton to="chat" onClick={() => setFlipped(true)} />
           </div>
@@ -507,15 +564,26 @@ export function BoardCard({
             <p className="bt-card-text" data-halt>
               <PauseCircle size={15} /> {card.halt!.reason}
             </p>
+          ) : card.bounce ? (
+            <p className="bt-card-text" data-bounce>
+              <ShieldWarning size={15} /> {card.bounce}
+            </p>
           ) : (
             <p className="bt-card-text">{card.ask?.text ?? card.summary}</p>
           )}
-          <CardMarks card={card} />
+          <CardMarks
+            card={card}
+            hideStep={pill}
+            onBoard={onBoard}
+            lead={
+              pill && !hideDeck && card.deck ? <DeckChip deck={deckOf(card.deck)} /> : undefined
+            }
+          />
           <div className="bt-card-foot">
             <BotFace bot={bot} size={26} mood={cardMood(card)} attend={attend} />
             <span className="bt-card-bot">{bot.name}</span>
             <span className="bt-card-meta">
-              <StepDots steps={card.steps} />
+              {!pill && <StepDots card={card} />}
               {card.artifacts.length > 0 && (
                 <span className="bt-clip dd-num">
                   <Paperclip size={13} />
@@ -614,14 +682,39 @@ export function Pile({
 
 /* ——————————————————————————— o card grande ——————————————————————————— */
 
-export function StageRail({ stage }: { stage: Stage }) {
-  const at = STAGES.findIndex((s) => s.id === stage);
+/**
+ * O trilho do card aberto. No board simples são as casas do estado, como sempre foi. No board com
+ * caminho são as etapas dele (o estado fica na pílula, ao lado do bot): só a etapa atual leva o
+ * nome, as outras dizem o delas no toque.
+ */
+export function StageRail({ card }: { card: Card }) {
+  const board = boardOf(card);
+  if (board.simple) {
+    const at = STAGES.findIndex((s) => s.id === card.stage);
+    return (
+      <ol className="bt-rail">
+        {STAGES.map((s, i) => (
+          <li key={s.id} data-done={i < at || undefined} data-current={i === at || undefined}>
+            <i aria-hidden />
+            {s.label}
+          </li>
+        ))}
+      </ol>
+    );
+  }
+  const at = card.stage === "cancelado" ? -1 : stepAt(card)[0] - 1;
   return (
-    <ol className="bt-rail">
-      {STAGES.map((s, i) => (
-        <li key={s.id} data-done={i < at || undefined} data-current={i === at || undefined}>
+    <ol className="bt-rail" data-path>
+      {board.steps.map((s, i) => (
+        <li
+          key={s.id}
+          title={s.name}
+          data-done={i < at || undefined}
+          data-current={i === at || undefined}
+          data-side={i >= board.steps.length / 2 ? "end" : undefined}
+        >
           <i aria-hidden />
-          {s.label}
+          <span>{i === at ? `${s.name} · ${i + 1} de ${board.steps.length}` : s.name}</span>
         </li>
       ))}
     </ol>
@@ -827,8 +920,8 @@ export function BigCard({
             </span>
             <Status tone={cardTone(card)}>{cardLabel(card)}</Status>
           </div>
-          <StageRail stage={card.stage} />
-          <CardMarks card={card} />
+          <StageRail card={card} />
+          <CardMarks card={card} hideStep />
           <p className="bt-big-text">{card.summary}</p>
           <AskBox card={card}>{actions}</AskBox>
           {card.artifacts.length > 0 && (
@@ -845,9 +938,7 @@ export function BigCard({
           <div className="bt-big-foot dd-num">
             <span>{card.when}</span>
             <span>{card.cost}</span>
-            <span>
-              {card.steps[0]} de {card.steps[1]} passos
-            </span>
+            <span>Board {boardOf(card).name}</span>
           </div>
         </div>
         <div className="bt-card-side bt-big-back dd-inverse" inert={!flipped}>
