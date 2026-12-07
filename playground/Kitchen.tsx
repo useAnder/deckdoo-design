@@ -38,6 +38,7 @@ import {
   Archive,
   ArrowUp,
   Bell,
+  CardsThree,
   CaretDown,
   CaretRight,
   ChartBar,
@@ -292,6 +293,12 @@ function Kitchen({ controls }: { controls: Controls }) {
               href="/marca.html"
               icon={<TextAa size={18} />}
               label="Bancada da marca"
+            />
+            <NavItem
+              component="a"
+              href="/bots.html"
+              icon={<CardsThree size={18} />}
+              label="Bots, cards e decks"
             />
           </NavSection>
         </SideBar>

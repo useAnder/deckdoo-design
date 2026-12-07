@@ -14,13 +14,14 @@ export default defineConfig({
       { find: /^@deckdoo\/design$/, replacement: `${src}/index.ts` },
     ],
   },
-  // Três páginas: a cozinha, o ateliê do DuDoo e a bancada da marca.
+  // Quatro páginas: a cozinha, o ateliê do DuDoo, a bancada da marca e o estudo de bots.
   build: {
     rollupOptions: {
       input: {
         cozinha: resolve(import.meta.dirname, "index.html"),
         dudoo: resolve(import.meta.dirname, "dudoo.html"),
         marca: resolve(import.meta.dirname, "marca.html"),
+        bots: resolve(import.meta.dirname, "bots.html"),
       },
     },
   },
