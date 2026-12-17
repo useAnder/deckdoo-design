@@ -1883,3 +1883,27 @@
 .dd-filter-menu-text-form {
   padding: 2px;
 }
+
+/*
+ * Todo modal do Mantine: o conteúdo vira coluna, o cabeçalho fica parado e só o corpo rola. Antes
+ * rolava o conteúdo inteiro, e a barra de rolagem passava por fora do canto arredondado, por cima
+ * do título. Vale para o `<Modal>` cru das telas; quem monta com `Modal.Root` e não usa o
+ * `Modal.Body` rola o que puser no lugar dele.
+ */
+.mantine-Modal-content {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.mantine-Modal-header {
+  flex: none;
+  position: static;
+}
+
+.mantine-Modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}

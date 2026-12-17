@@ -5,6 +5,18 @@ O que muda no pacote e pede um olhar de quem usa. O mais novo em cima. Ao subir 
 
 O caminho de volta (o app pedindo algo ao pacote) é o [pendencias.md](pendencias.md).
 
+## O modal rola só no corpo, e a borda clara ficou opaca
+
+- **Quando:** 2026-12-17, na v0.17.0.
+- **O modal:** todo `Modal` do Mantine vira coluna. O cabeçalho (título e ×) fica parado e só o
+  `Modal.Body` rola, com a barra dentro do canto arredondado. Antes rolava o conteúdo inteiro e a
+  barra passava por fora do canto. Quem monta com `Modal.Root` sem `Modal.Body`, ou põe altura e
+  `overflow` próprios no corpo, confira a tela.
+- **A borda:** `--dd-border` no claro passou de `rgb(14 23 42 / 0.08)` para `#e5e7eb`, opaca. A
+  linha fica igual sobre o branco e sobre o cinza (`--dd-sunken`), e os painéis parecem mais
+  limpos. O escuro não mudou. Quem desenhou uma borda contando com a transparência (uma linha
+  sobre foto, sobre cor de acento) confira.
+
 ## Trilho de apps e o ícone de cada app
 
 - **Quando:** 2026-11-12, na v0.16.0.

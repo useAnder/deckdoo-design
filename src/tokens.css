@@ -12,7 +12,7 @@
   --dd-surface: #ffffff; /* painel */
   --dd-sunken: #f2f4f5; /* bloco dentro do painel */
   --dd-hover: #e9ecef;
-  --dd-border: rgb(14 23 42 / 0.08);
+  --dd-border: #e5e7eb; /* opaca: a mesma linha sobre o branco e sobre o cinza */
   --dd-border-strong: rgb(14 23 42 / 0.16);
 
   /* Tinta. */
